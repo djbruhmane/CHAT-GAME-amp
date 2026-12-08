@@ -1,0 +1,255 @@
+`# CRIME — full rebuild on the hold-the-line architecture
+
+Rebuild the old !crime game from scratch at Z:\HERMES\PROJECTS\crime\ as crime.cs, using hold_the_line.cs (Z:\HERMES\PROJECTS\hold-the-line) as the architectural reference. This is a single-action, instant-resolution game (no ticker, no build phase, no game loop) — the state machine is one atomic command execution: cooldown check → pick crime → roll → settle → cooldown stamp → overlay event. Old code provided below as a feature spec only.
+CRITICAL: NO external dependencies
+
+The old game depends on TawmaeUI (external extension: InitializeUI, CheckSettingsInit, GetValue<string> for the points var name, ExecuteMethod version check). Remove all of it. The rebuilt game must be pure CPH API like hold-the-line:
+
+    Points variable name: replicate hold-the-line's LoadCurrencySettings() exactly (read currency_ProductSettings global JSON → pointsVar/pointsName, fallback loyaltyPointsVariable/loyaltyPointsName, final fallback "points").
+    Points get/set: GetTwitchUserVarById<long> / GetYouTubeUserVarById<long> + setters, persisted: true — the same helpers, same pattern. Identity is always platform:uid; Twitch and YouTube economies never mix.
+    The old code stores points as strings and re-parses every time. Use long directly like hold-the-line does.
+
+Keep from the old game (feature parity floor)
+
+    !crime command, per-user cooldown (old: 15 min via a crime_cooldown user var — keep the mechanism, move the value into settings).
+    Base success rate 50%; addicted users roll at 25% (old game reads an addicted user var set elsewhere — keep reading it for back-compat, but ALSO support the settings-file AddictedUsers/AddictedGroups lists from the hold-the-line pattern, OR'd together).
+    Reward range 15–40 on success; fine range 10–25 on failure.
+    Balance never goes negative (old clamps at zero — keep, as a ClampBalanceAtZero setting).
+    Platform-aware replies (Twitch SendMessage, YouTube — note: old code calls CPH.SendYouTubeMessage(message); hold-the-line uses CPH.SendYouTubeMessageToLatestMonitored(message, useBot, true). Use whichever actually exists in the API — verify against the corrected net48 stub and note the choice; do not guess).
+    The 8 crime strings (keep them, but they move into settings — see below).
+
+New depth (the actual point of the rebuild)
+
+    Tiered crime table — three tiers with distinct risk/reward, all config-driven in the settings JSON:
+        Petty (weight high): rewards 10–25, fines 5–15, success 60%. e.g. pickpocketing, fake merch.
+        Pro (weight medium): rewards 25–60, fines 20–40, success 45%. e.g. ATM hack, convenience store.
+        Heist (weight low): rewards 80–200, fines 50–100, success 25%. e.g. stealing a police car, counterfeiting channel points. Each crime entry: { name, actionText (present tense "robbing..."), successText (past tense "robbed..."), tier }. Addicted users: success rates multiplied by 0.5 (replaces the old flat 25% — scales properly per tier). All numbers live in settings; the lists above are defaults.
+
+    Strikes + escalating fines (per platform, persisted user vars, crm_ prefix):
+        Every failed crime adds 1 strike. Strikes decay: reset to 0 after 7 clean days (config StrikeDecayDays).
+        Fine multiplier: base fine × (1 + 0.25 × strikes) — so 3 strikes ≈ 1.75× the fine.
+        At MaxStrikes (default 3): the fine is paid AND the cooldown is doubled for that round ("laying low after a rap sheet"). Strike counter resets after that penalty lands.
+        Success doesn't erase strikes; only time does. (Crime pays, but the record follows you.)
+
+    Streaks: consecutive successes tracked (crm_streak); streak ≥ 3 fires a special chat line ("on a hot streak") + shows on the overlay. Any failure resets it.
+
+    Critical outcomes (config chance, default 5% each side): critical success = 1.5× reward + distinct message/overlay flash; critical fail = 1.5× fine + distinct message.
+
+    Full settings file (CRM-Settings.json) in the hold-the-line pattern: Settings class, Load() with ObjectCreationHandling.Replace, Chat Games\Crime\ base folder, all chat templates as configurable strings with {user} {crime} {amount} {balance} {strikes} {streak} tokens, per-platform enable flags, FreeGame mode (no points moved, everything else runs — for testing), blocked users/groups, number separator, LogToFile + daily action log (Chat Games\Logs\CRM-log-*.txt), and an Enabled master toggle.
+
+    Cooldown messaging: configurable; include both minutes-left and, when under 90 seconds, seconds-left phrasing.
+
+The overlay (self-installing, hold-the-line pattern)
+
+    Overlay\crime_overlay.html written on first run from an embedded template with a version marker (crm-overlay-version: 1, OverlayAssetVersion = 1), plus crime_state.json, flavor.json (ASCII card library — see below), leaderboard.json. Same atomic-write pattern (tmp + File.Replace, 6-retry backoff, direct-write fallback) — copy WriteAtomic from hold-the-line verbatim.
+    Smart visibility: overlay is fully transparent/inert when nothing is happening. When a crime resolves, the state JSON carries the event and the overlay slides in a "police report" card showing: username (big, monospace), ASCII wanted-poster frame around the crime, 🚨/😈 result, amount won/lost, new balance, tier name, strikes pips (●●○), streak marker if ≥3. Holds ~8s (config), slides out, screen returns to empty. No leaderboard on screen when idle — full transparency (unlike hold-the-line's idle board). Poll cadence: 500ms is plenty for an event-driven game (no continuous sim).
+    Leaderboard still tracked in leaderboard.json (top earners, most arrests, longest streaks) — rendered on the card itself as a small "MOST WANTED" ticker line rotating through top-3 during the hold, not as a persistent panel.
+    Skin: apply the channel's POSSESSED CRT SKIN standard (from the hold-the-line v3 overlay, which you have in project memory): the 8-color palette, scanlines, vignette, wander()-driven motes, sun-wheel + sigil ambient layers. The police-report card = monospace ASCII on translucent Ink with Green borders; success flash = Chartreuse, arrest flash = Amber; keep emoji for tone (🚨😈🚔💰).
+    Overlay scale/colors/hold-duration are settings-driven via state JSON, same as hold-the-line.
+
+Command wiring
+
+One command (!crime) → one action → one Execute C# Code sub-action. Command ID is a const at the top of the file with a placeholder + header comment (same as hold-the-line: paste real ID after creating the command; cooldown set via CPH.CommandSetUserCooldownDuration from settings so Streamer.bot's native cooldown UX works, with the user-var cooldown as the authoritative per-user gate). Global cooldown support same as reference. No subcommands needed — !crime is the whole interface. (Do NOT add a !crime status — keep it minimal; strikes/streak show on the overlay card.)
+Harness + verification (non-negotiable, same standard as hold-the-line)
+
+    Use the corrected stub (instance CPH property on the injected CPHInlineBase; assembler injects the base class into the stub copy only — deliverable declares bare public class CPHInline) targeting net48. The stub needs the new methods this game uses (SendYouTubeMessage vs SendYouTubeMessageToLatestMonitored — model the one the real API has; CPH.Between; CommandSetUserCooldownDuration; CommandSetGlobalCooldownDuration).
+    Headless suite driving Execute() through fake arg dictionaries. Minimum checks:
+        success path pays within tier range, balance correct, cooldown stamped
+        failure path fines within tier range, strike incremented, clamped at zero balance
+        addicted user: success rate actually halves (statistical check over N=5000 rolls per tier, ±2% tolerance)
+        strikes: 3 failures → escalated fine + doubled cooldown message, counter reset
+        strike decay: backdate last-crime + strike timestamp 8 days → strikes read as 0
+        cooldown gate: second call within window → minutes-left message, no balance change
+        tier distribution: weights respected over N=10,000 picks (±3%)
+        critical outcomes fire at configured rate (N=5000, ±1.5%)
+        Enabled: false → polite disabled message, nothing else happens
+        FreeGame: true → all messages/overlay fire, zero balance movement
+        platform isolation: Twitch crime → YouTube balance/cooldown/strikes untouched
+        overlay state: event JSON written on resolve, active flips false after hold duration, atomic-write stress test (concurrent reader, zero torn reads, like hold-the-line's)
+        self-install: all four assets written on first run, version marker present, no overwrite of an existing same-version file
+    Browser render: success card, arrest card, strikes display, streak display, most-wanted ticker, skin layers (motes/scanlines/sigil) — screenshot each.
+    Docs: WIRING.md, TEST_PLAN.md, TROUBLESHOOTING.md (include: "crime does nothing" → Enabled flag / command ID / cooldown; "points not moving" → FreeGame / points var name).
+
+Old code (feature spec reference — do NOT carry the Tawmae dependency)
+
+[the full old crime.cs source]
+
+Do not change the hold-the-line project. Deliver crime.cs + docs + verification output.`
+
+A few notes before you fire it off:
+
+    I made a design call you should sanity-check: old game had flat 25% success for addicted users; the brief converts that to "success × 0.5" so it scales across tiers (petty 30%, heist 12.5%). If you'd rather keep the flat 25% regardless of tier, change that one line before sending.
+    Strikes decay on time, not on success — deliberate. "Success doesn't erase your record, only lying low does" is both better flavor and a better point sink. Shout if you want successes to reduce strikes instead.
+    I dropped the overlay PFP entirely per your call — the ASCII wanted-poster frame is the identity. Cleaner, and honestly more "possessed CRT" than a scraped avatar.
+    The leaderboard lives on the card as a rotating "MOST WANTED" ticker rather than a persistent panel — because you said crime's overlay should be smart on/off, and a permanent leaderboard panel contradicts that. Hold the Line keeps its idle leaderboard; crime gets a haunted wanted-poster that appears, snitches, and vanishes. If you'd rather have the persistent panel too, swap one paragraph.
+    One heads-up on the 500ms poll: crime events are instant, so unlike hold-the-line's 250ms sim cadence this only needs to catch an event within half a second of the chat message — totally fine, and gentler on OBS.
+
+
+Old !crime code:
+using System;
+using TawmaeUI;
+
+public class CPHInline
+{
+    private string _eN = "LOYALTY POINTS";
+    TawmaeUI.Tawmae ui;
+    string extensionName;
+    string extensionVersion;
+    string globalVariableName;
+
+    // ===== CONFIGURATION (tune these) =====
+    private const int COOLDOWN_MINUTES = 15;
+    private const int SUCCESS_RATE = 50;              // 50% base success
+    private const int ADDICTED_SUCCESS_RATE = 25;     // 25% if addicted
+    private const int MIN_REWARD = 15;
+    private const int MAX_REWARD = 40;
+    private const int MIN_FINE = 10;
+    private const int MAX_FINE = 25;
+    // ====================================
+
+    public bool Execute()
+    {
+        // ===== TAWMAE INIT =====
+        InitializeUI();
+        if (ui == null || !ui.CheckSettingsInit()) { CPH.LogError("Crime: Tawmae UI not initialized"); return false; }
+        globalVariableName = ui.GetValue<string?>(extensionName, "globalVariableName") ?? "points";
+
+        // ===== GET USER INFO =====
+        CPH.TryGetArg("user", out string user);
+        CPH.TryGetArg("userId", out string userId);
+        CPH.TryGetArg("userType", out string userTypeStr);
+        bool isYT = string.Equals(userTypeStr, "youtube", StringComparison.OrdinalIgnoreCase);
+
+        // ===== COOLDOWN CHECK =====
+        string cdKey = "crime_cooldown";
+        string lastCrimeStr = isYT ? CPH.GetYouTubeUserVarById<string>(userId, cdKey, true) : CPH.GetTwitchUserVarById<string>(userId, cdKey, true);
+        DateTime now = DateTime.UtcNow;
+
+        if (!string.IsNullOrEmpty(lastCrimeStr))
+        {
+            if (DateTime.TryParse(lastCrimeStr, out DateTime lastCrime))
+            {
+                var timeSince = now - lastCrime.ToUniversalTime();
+                if (timeSince.TotalMinutes < COOLDOWN_MINUTES)
+                {
+                    int minsLeft = COOLDOWN_MINUTES - (int)timeSince.TotalMinutes;
+                    string unit = minsLeft == 1 ? "minute" : "minutes";
+                    SendReply($"{user}, lay low! Try again in {minsLeft} {unit}.", isYT);
+                    return false;
+                }
+            }
+        }
+
+        // ===== CRIME TYPES (Perfect Grammar) =====
+        string[] crimesAction = {
+            "robbing a convenience store", "hacking an ATM", "pickpocketing a tourist",
+            "scamming a viewer", "selling fake merch", "stealing a police car",
+            "counterfeiting channel points", "running a Ponzi scheme"
+        };
+        string[] crimesSuccess = {
+            "robbed a convenience store", "hacked an ATM", "pickpocketed a tourist",
+            "scammed a viewer", "sold fake merch", "stole a police car",
+            "counterfeited channel points", "ran a Ponzi scheme"
+        };
+
+        int idx = CPH.Between(0, crimesAction.Length - 1);
+        string crimeAction = crimesAction[idx];
+        string crimeSuccess = crimesSuccess[idx];
+
+        // ===== ADDICTED CHECK =====
+        bool isAddicted = false;
+        string addictedStr = isYT ? CPH.GetYouTubeUserVarById<string>(userId, "addicted", true) : CPH.GetTwitchUserVarById<string>(userId, "addicted", true);
+        if (!string.IsNullOrEmpty(addictedStr) && addictedStr.Equals("true", StringComparison.OrdinalIgnoreCase))
+            isAddicted = true;
+
+        int successRate = isAddicted ? ADDICTED_SUCCESS_RATE : SUCCESS_RATE;
+
+        // ===== THE ROLL =====
+        int roll = CPH.Between(1, 100);
+        bool success = roll <= successRate;
+        long balance = GetBalance(userId, isYT);
+
+        if (success)
+        {
+            int reward = CPH.Between(MIN_REWARD, MAX_REWARD);
+            UpdateBalance(userId, isYT, reward);
+            long newBal = GetBalance(userId, isYT);
+
+            string addictedTag = isAddicted ? " (beating the odds!)" : "";
+            SendReply($"😈 {user} {crimeSuccess} and earned {reward} points!{addictedTag} Balance: {newBal}", isYT);
+        }
+        else
+        {
+            int fine = CPH.Between(MIN_FINE, MAX_FINE);
+            UpdateBalance(userId, isYT, -fine);
+            long newBal = GetBalance(userId, isYT);
+
+            string addictedTag = isAddicted ? " (addicted penalty active)" : "";
+            SendReply($"🚔 {user} got caught {crimeAction}! Paid {fine} point fine.{addictedTag} Balance: {newBal}", isYT);
+        }
+
+        // ===== SET COOLDOWN =====
+        if (isYT) CPH.SetYouTubeUserVarById(userId, cdKey, now.ToString("o"), true);
+        else CPH.SetTwitchUserVarById(userId, cdKey, now.ToString("o"), true);
+
+        return true;
+    }
+
+    // ===== PLATFORM-AWARE REPLY HELPER =====
+    private void SendReply(string message, bool isYouTube)
+    {
+        if (isYouTube)
+            CPH.SendYouTubeMessage(message);
+        else
+            CPH.SendMessage(message);
+    }
+
+    // ===== TAWMAE BALANCE HELPERS =====
+    private long GetBalance(string id, bool isYT)
+    {
+        string raw = isYT ? CPH.GetYouTubeUserVarById<string>(id, globalVariableName, true) : CPH.GetTwitchUserVarById<string>(id, globalVariableName, true);
+        long.TryParse(raw, out long val);
+        return val;
+    }
+
+    private void UpdateBalance(string id, bool isYT, long amount)
+    {
+        long cur = GetBalance(id, isYT);
+        long newBal = cur + amount;
+        if (newBal < 0) newBal = 0; // Prevents negative balances
+
+        if (isYT)
+            CPH.SetYouTubeUserVarById(id, globalVariableName, newBal.ToString(), true);
+        else
+            CPH.SetTwitchUserVarById(id, globalVariableName, newBal.ToString(), true);
+    }
+
+    // ===== TAWMAE UI BOILERPLATE =====
+    private void InitializeUI()
+    {
+        if (ui == null)
+        {
+            GetExtensionInfo();
+            if (string.IsNullOrEmpty(extensionName))
+            {
+                CPH.LogError("Crime: Failed to resolve Tawmae extension info. Aborting.");
+                return;
+            }
+            ui = new Tawmae(CPH, extensionName, extensionVersion, false);
+        }
+    }
+
+    public void GetExtensionInfo()
+    {
+        if (string.IsNullOrEmpty(extensionName))
+        {
+            CPH.ExecuteMethod($"{_eN} Version Check", "Execute");
+            CPH.TryGetArg("extensionName", out extensionName);
+            CPH.TryGetArg("extensionVersion", out extensionVersion);
+        }
+    }
+}
+
+
+!crime command ID:
+3c9d0a03-1e2c-466c-9b83-4e3dd8d5180a

@@ -1,0 +1,77 @@
+=== CRIME headless suite ===
+
+[success path]
+  PASS  balance increased
+  PASS  payout within tier range 10-25
+  PASS  cooldown stamped
+  PASS  lifetime earned tracked
+  PASS  chat reply sent
+  PASS  overlay event written
+[failure path]
+  PASS  balance decreased
+  PASS  fine within tier range 5-15
+  PASS  strike incremented
+  PASS  streak reset
+  PASS  arrest counted
+  PASS  chat reply sent
+[clamp at zero]
+  PASS  balance floored at 0, not negative
+[addicted success rate halves]
+  PASS  tier 60% -> 30% (observed 29.32%)
+  PASS  tier 45% -> 22.5% (observed 21.28%)
+  PASS  tier 25% -> 12.5% (observed 11.02%)
+[strikes escalate + double cooldown]
+  PASS  failure 1 fine = 12
+  PASS  failure 2 fine = 15
+  PASS  failure 3 fine = 17
+  PASS  strike counter reset after max
+  PASS  rap-sheet message sent
+  PASS  cooldown doubled to ~30 min
+  PASS  rap-sheet card shows pre-reset strikes (3)
+  PASS  state carries maxStrikes
+  PASS  state carries streakThreshold
+[strike decay after 7 clean days]
+  PASS  8-day-old strikes decayed to 0, then +1 = 1
+[cooldown gate]
+  PASS  second attempt blocked
+  PASS  cooldown message sent
+  PASS  cooldown message names minutes
+[tier distribution respects weights]
+  PASS  Petty ~60%
+  PASS  Pro ~30%
+  PASS  Heist ~10%
+[critical outcomes fire at configured rate]
+  PASS  crit success ~5% (observed 4.82%)
+[Enabled = false]
+  PASS  polite disabled message
+  PASS  balance untouched
+  PASS  no cooldown stamped
+  PASS  no overlay event
+[FreeGame mode]
+  PASS  chat message still fires
+  PASS  overlay event still fires
+  PASS  balance does not move
+  PASS  lifetime earned not tracked
+[platform isolation]
+  PASS  YouTube balance moved
+  PASS  Twitch balance untouched
+  PASS  Twitch cooldown untouched
+  PASS  Twitch strikes untouched
+  PASS  YouTube cooldown stamped
+  PASS  reply routed to YouTube
+  PASS  no Twitch reply
+[overlay state lifecycle]
+  PASS  state active on resolve
+  PASS  event id non-zero
+  PASS  card is ASCII framed
+  PASS  banner populated
+  PASS  most-wanted ticker populated
+  PASS  state carries maxStrikes
+  PASS  state carries streakThreshold
+  PASS  expires in the future
+  PASS  active flips false after hold duration
+[atomic write stress]
+  PASS  reader completed 10458 reads
+  PASS  zero torn reads
+
+=== 59 passed, 0 failed ===

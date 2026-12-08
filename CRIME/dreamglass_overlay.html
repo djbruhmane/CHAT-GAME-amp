@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<!-- crm-overlay-version: 4 -->
+<!--
+  ============================================================================
+  CRIME — OBS overlay  ·  DREAMGLASS theme (Frutiger Aero)
+  ----------------------------------------------------------------------------
+  What it is   Event overlay for the Streamer.bot chat game "Crime". Polls
+               crime_state.json (500 ms) from the same folder. Fully
+               transparent and inert while no crime is on screen; a dreamy
+               glass police report slides in when a crime resolves and
+               vanishes after the configured hold.
+
+               The panel is in-page glass: layered alpha gradients, an inner
+               glow, a specular top-light, drifting bokeh orbs and a slow
+               sheen sweep. There is deliberately NO backdrop-filter blur —
+               an OBS browser source only ever sees its own page, so a real
+               blur would blur nothing but the page's own background. The
+               dreamy read is built from gradients, glow and blur applied to
+               in-page layers, so it works over any scene.
+
+  OBS setup    Add a Browser source:
+                 Width  = 1920
+                 Height = 1080
+                 Local file = C:\Streamer.bot\Chat Games\Crime\Overlay\crime_overlay.html
+
+               The stage is a fixed 1920x1080 canvas scaled to the source
+               size, so any source dimensions just work.
+
+  URL params   (all work on file:// URLs in OBS)
+                 ?position=left|center|right   anchor the card
+                 ?debug=1                      corner badge: poll age + event id
+                 ?demo=1                       scripted reel, no game needed
+
+  Custom CSS   The streamer always gets the final say. Example — kill the
+               whole ambient layer (wash + orbs + sheen) and keep the card:
+
+                 #wash, .orb, #sheenwrap { display: none !important; }
+
+               Example — heavier smoke on the card:
+
+                 #card { --panel-hi: rgba(12,17,22,0.92) !important;
+                         --panel-lo: rgba(12,17,22,0.80) !important; }
+
+               Example — dim the ambient layer:
+
+                 #wash { opacity: 0.35 !important; }
+                 .orb  { opacity: 0.45 !important; }
+
+  Version marker crm-overlay-version: 4   (bump + OverlayAssetVersion on the C# side)
+  ============================================================================
+-->
+<!-- Crime — built on the architecture of aaskjer's Streamer.bot Battleship (https://github.com/aaskjer/Battleship-Game) -->
+<html lang='en'>
+<head>
+<meta charset='UTF-8' />
+<title>Crime</title>
+<style>
+/* === DREAMGLASS THEME ===
+   Frutiger Aero glass: aqua light, cloud haze, bokeh orbs, specular top-light
+   and a slow sheen sweep. The identity accents stay the channel's:
+     Text      #E9EEF3  primary copy
+     Border    #2BA61E  channel green — rules, pips, accent border
+     Success   #CCCD25  chartreuse — clean getaway, hot streak
+     Danger    #E0503C  arrest red-orange — bust, worst case
+     Panel     #0C1116  smoked charcoal base
+     Accent    derived  aqua/sky — every dreamy tint is COMPUTED from these
+                          hexes at runtime (lighten / mix / cool), never
+                          hardcoded.
+
+   Layer 1 of the styling hierarchy. The derived tints are injected last in
+   <head> (layer 3) from the state JSON.
+
+   NOTE ON !important: these :root defaults are deliberately PLAIN
+   declarations, not !important. An !important on a custom property cannot be
+   overridden by an inline style, which would silently kill the settings echo
+   (the palette would never follow CRM-Settings.json). Plain declarations let
+   the echo win, exactly as OVERLAY_STANDARD §5's "later wins" requires.
+   POSSESSED CRT (hold-the-line) keeps its own !important skin block. */
+:root {
+  --text: #E9EEF3;
+  --panel-hi: rgba(14, 20, 25, 0.72);
+  --panel-lo: rgba(12, 17, 22, 0.52);
+  --accent: #8FD8E8;
+  --gold: #CCCD25;
+  --danger: #E0503C;
+  --muted: #93A3B0;
+  --glass-hairline: rgba(233, 238, 243, 0.20);
+  --glass-highlight: rgba(233, 238, 243, 0.30);
+  --read-glow: rgba(6, 10, 13, 0.85);
+  --wash-a: rgba(143, 216, 232, 0.34);
+  --wash-b: rgba(43, 166, 30, 0.20);
+  --wash-hi: rgba(143, 216, 232, 0.22);
+  --wash-lo: rgba(12, 17, 22, 0.30);
+  --orb-a: rgba(191, 233, 242, 0.34);
+  --orb-b: rgba(168, 224, 238, 0.26);
+  --orb-c: rgba(214, 242, 248, 0.20);
+  --orb-d: rgba(204, 205, 37, 0.22);
+  --sheen: rgba(233, 238, 243, 0.16);
+  --specular: rgba(233, 238, 243, 0.20);
+  --card-glow: rgba(152, 214, 227, 0.12);
+  --stage-bg: transparent;
+}
+
+html, body {
+  margin: 0; padding: 0; background: transparent; overflow: hidden;
+  font-family: 'Cascadia Mono', 'JetBrains Mono', 'Courier New', Courier, monospace;
+  color: var(--text);
+}
+
+/* Fixed 1920x1080 stage, scaled to the source size (OVERLAY_STANDARD §4). */
+#stage {
+  position: absolute; left: 0; top: 0; width: 1920px; height: 1080px;
+  transform-origin: 0 0;
+}
+#app { position: absolute; inset: 0; }
+
+/* --- ambient: sky wash + drifting bokeh orbs, anchored behind the card --- */
+#ambient {
+  position: absolute; left: 40px; top: 44px; z-index: 1;
+  width: 620px; height: 392px;
+  pointer-events: none;
+}
+#wash {
+  position: absolute; inset: -20%;
+  background:
+    radial-gradient(ellipse 60% 54% at 28% 22%, var(--wash-a), transparent 70%),
+    radial-gradient(ellipse 56% 50% at 78% 80%, var(--wash-b), transparent 72%),
+    linear-gradient(158deg, var(--wash-hi), var(--wash-lo));
+  filter: blur(30px);
+  opacity: 0; visibility: hidden;
+  transition: opacity 900ms ease, visibility 0s linear 900ms;
+}
+#app.live #wash {
+  opacity: 1; visibility: visible;
+  transition: opacity 900ms ease, visibility 0s;
+}
+
+.orb {
+  position: absolute; border-radius: 50%;
+  filter: blur(44px);
+  opacity: 0; visibility: hidden;
+  transition: opacity 1100ms ease, visibility 0s linear 1100ms;
+}
+#app.live .orb {
+  visibility: visible;
+  transition: opacity 1100ms ease, visibility 0s;
+}
+.orb.o1 {
+  width: 340px; height: 340px; left: -16%; top: -26%;
+  background: radial-gradient(circle, var(--orb-a), transparent 68%);
+  animation: drift1 44s ease-in-out infinite alternate;
+}
+.orb.o2 {
+  width: 300px; height: 300px; left: 72%; top: 40%;
+  background: radial-gradient(circle, var(--orb-b), transparent 68%);
+  animation: drift2 52s ease-in-out infinite alternate;
+}
+.orb.o3 {
+  width: 240px; height: 240px; left: 56%; top: -34%;
+  background: radial-gradient(circle, var(--orb-c), transparent 68%);
+  animation: drift3 38s ease-in-out infinite alternate;
+}
+.orb.o4 {
+  width: 220px; height: 220px; left: -10%; top: 68%;
+  background: radial-gradient(circle, var(--orb-d), transparent 68%);
+  animation: drift4 48s ease-in-out infinite alternate;
+}
+#app.live .orb.o1 { opacity: 0.85; }
+#app.live .orb.o2 { opacity: 0.70; }
+#app.live .orb.o3 { opacity: 0.60; }
+#app.live .orb.o4 { opacity: 0.50; }
+
+/* Transform + opacity only: GPU-cheap, no layout thrash. */
+@keyframes drift1 { from { transform: translate(0, 0) scale(1); } to { transform: translate(96px, 70px) scale(1.14); } }
+@keyframes drift2 { from { transform: translate(0, 0) scale(1.06); } to { transform: translate(-110px, -64px) scale(0.94); } }
+@keyframes drift3 { from { transform: translate(0, 0) scale(0.96); } to { transform: translate(-78px, 92px) scale(1.12); } }
+@keyframes drift4 { from { transform: translate(0, 0) scale(1.08); } to { transform: translate(84px, -72px) scale(0.92); } }
+
+/* --- the glass card --- */
+#card {
+  position: absolute; left: 40px; top: 44px; z-index: 40;
+  width: 620px; max-width: calc(100% - 80px);
+  min-height: 392px;
+  box-sizing: border-box;
+  padding: 14px 18px 12px;
+  display: flex; flex-direction: column;
+  background:
+    linear-gradient(155deg, var(--panel-hi), var(--panel-lo));
+  border: 1px solid var(--glass-hairline);
+  border-radius: 20px;
+  box-shadow:
+    0 26px 62px rgba(0, 0, 0, 0.50),
+    inset 0 1px 0 var(--glass-highlight),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.40),
+    inset 0 0 46px var(--card-glow);
+  opacity: 0; visibility: hidden;
+  /* OverlayScale is real: the scale is composed with the slide transform, and
+     the origin is per-anchor so the card grows away from the screen edge. */
+  transform: translateX(-18px) scale(var(--scale));
+  transform-origin: top left;
+  transition: opacity 320ms ease, transform 320ms ease, visibility 0s linear 320ms;
+  pointer-events: none;
+  /* Children size themselves in em so OverlayFontScale cascades. */
+  font-size: calc(15px * var(--font-scale));
+  /* Clips the sheen sweep; the specular ::before is inset, so it is safe. */
+  overflow: hidden;
+}
+#card.on {
+  opacity: 1; visibility: visible;
+  transform: translateX(0) scale(var(--scale));
+  transition: opacity 320ms ease, transform 320ms ease, visibility 0s;
+}
+/* the glass top-light. Lives on a pseudo-element so it never fights the
+   transform or the box-shadow. */
+#card::before {
+  content: ''; position: absolute; inset: 0; border-radius: inherit;
+  background: linear-gradient(180deg, var(--specular), transparent 46%);
+  pointer-events: none; z-index: 1;
+}
+#card.success { border-color: var(--success); }
+#card.fail    { border-color: var(--danger); }
+
+/* the slow sheen sweep — a separate layer so it can be transform-only.
+   #sheenwrap clips it, so the sweep never inflates the card's scroll size. */
+#sheenwrap {
+  position: absolute; inset: 0; overflow: hidden; border-radius: inherit;
+  pointer-events: none; z-index: 6;
+}
+#sheen {
+  position: absolute; top: 0; left: 0; width: 42%; height: 100%;
+  background: linear-gradient(100deg, transparent, var(--sheen), transparent);
+  transform: translateX(-170%) skewX(-12deg);
+  opacity: 0;
+}
+#card.on #sheen {
+  animation: sheenSweep 13s ease-in-out infinite;
+}
+@keyframes sheenSweep {
+  0%, 22%   { transform: translateX(-170%) skewX(-12deg); opacity: 0; }
+  34%       { opacity: 1; }
+  62%, 100% { transform: translateX(360%) skewX(-12deg); opacity: 0; }
+}
+
+#banner {
+  /* A dreamy glass caption: the flavor ASCII sits in its own translucent
+     inset panel with a soft read-glow so it survives bright gameplay. */
+  white-space: pre; font-size: 0.88em; line-height: 1.16;
+  color: var(--gold); margin-bottom: 9px; min-height: 15px;
+  padding: 8px 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 12px;
+  text-shadow: 0 1px 6px var(--read-glow);
+}
+#poster {
+  white-space: pre; font-size: 1em; line-height: 1.20;
+  margin: 0 0 9px; padding: 9px 11px;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 12px;
+  text-shadow: 0 1px 6px var(--read-glow);
+}
+#result {
+  font-size: 1.16em; font-weight: bold; letter-spacing: 0.6px; margin-bottom: 6px;
+  text-shadow: 0 1px 7px var(--read-glow);
+}
+#card.success #result { color: var(--success); }
+#card.fail    #result { color: var(--danger); }
+
+/* compact 2x2 grid; the poster owns the middle, the ticker owns the bottom */
+#meta {
+  font-size: 0.86em; line-height: 1.34; color: var(--text);
+  display: grid; grid-template-columns: 1fr 1fr; gap: 2px 16px;
+  border-top: 1px solid var(--glass-hairline);
+  padding-top: 7px;
+  text-shadow: 0 1px 6px var(--read-glow);
+}
+#meta .pips { letter-spacing: 2px; color: var(--gold); }
+#meta .streak { color: var(--gold); }
+#ticker {
+  margin-top: auto; padding-top: 7px;
+  border-top: 1px solid var(--glass-hairline);
+  font-size: 0.82em; color: var(--muted);
+  white-space: nowrap; overflow: hidden;
+  text-shadow: 0 1px 6px var(--read-glow);
+}
+#ticker b { color: var(--gold); font-weight: normal; }
+#debug {
+  position: absolute; right: 8px; bottom: 6px; z-index: 70; display: none;
+  font-size: 11px; color: var(--muted);
+}
+body.pos-center #card { left: 50%; transform: translateX(-50%) scale(var(--scale)); transform-origin: top center; }
+body.pos-center #card.on { transform: translateX(-50%) scale(var(--scale)); }
+body.pos-right  #card { left: auto; right: 40px; transform: translateX(18px) scale(var(--scale)); transform-origin: top right; }
+body.pos-right  #card.on { transform: translateX(0) scale(var(--scale)); }
+/* the ambient layer tracks whichever anchor the card uses */
+body.pos-center #ambient { left: 50%; transform: translateX(-50%); }
+body.pos-right  #ambient { left: auto; right: 40px; }
+
+/* Documented kill switch: OverlayAnimationsEnabled = false from settings. */
+#app.ambient-off #ambient,
+#app.ambient-off #sheenwrap { display: none; }
+</style>
+</head>
+<body class='pos-left'>
+<div id='stage'>
+  <div id='app'>
+    <div id='ambient'>
+      <div id='wash'></div>
+      <div class='orb o1'></div>
+      <div class='orb o2'></div>
+      <div class='orb o3'></div>
+      <div class='orb o4'></div>
+    </div>
+
+    <div id='card'>
+      <div id='banner'></div>
+      <pre id='poster'></pre>
+      <div id='result'></div>
+      <div id='meta'></div>
+      <div id='ticker'></div>
+      <div id='sheenwrap'><div id='sheen'></div></div>
+    </div>
+
+    <div id='debug'></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var POLL_MS = 500;
+  var params = new URLSearchParams(location.search);
+  var position = params.get('position') || 'left';
+  if (document.body) document.body.className = 'pos-' + position;
+  var debug = params.get('debug') === '1';
+  var demo = params.get('demo') === '1';
+
+  var stage = document.getElementById('stage');
+  var app = document.getElementById('app');
+  var card = document.getElementById('card');
+  var elBanner = document.getElementById('banner');
+  var elPoster = document.getElementById('poster');
+  var elResult = document.getElementById('result');
+  var elMeta = document.getElementById('meta');
+  var elTicker = document.getElementById('ticker');
+  var elDebug = document.getElementById('debug');
+
+  var lastEventId = null;
+  var lastText = null;
+  var tickerIndex = 0;
+  var tickerTimer = null;
+  var pollTimer = null;
+
+  /* Fixed stage scaled to the source size — any browser source dims just work. */
+  function fit() {
+    stage.style.transform = 'scale(' + Math.min(window.innerWidth / 1920, window.innerHeight / 1080) + ')';
+  }
+  window.addEventListener('resize', fit);
+  fit();
+
+  /* --- colour -> derived dreamglass tints, injected last (theme layer 3) --- */
+  function hexToRgb(hex) {
+    var h = (hex || '').replace('#', '');
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    var n = parseInt(h, 16);
+    if (isNaN(n)) return { r: 233, g: 238, b: 243 };
+    return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+  }
+  function rgba(rgb, a) {
+    return 'rgba(' + rgb.r + ',' + rgb.g + ',' + rgb.b + ',' + a + ')';
+  }
+  function mix(a, b, t) {
+    return {
+      r: Math.round(a.r + (b.r - a.r) * t),
+      g: Math.round(a.g + (b.g - a.g) * t),
+      b: Math.round(a.b + (b.b - a.b) * t)
+    };
+  }
+  function lighten(rgb, t) { return mix(rgb, { r: 255, g: 255, b: 255 }, t); }
+
+  function applyPalette(st) {
+    var text = hexToRgb(st.textColor || '#E9EEF3');
+    var panel = hexToRgb(st.panelColor || '#0C1116');
+    var border = hexToRgb(st.borderColor || '#2BA61E');
+    var success = hexToRgb(st.successColor || '#CCCD25');
+    var danger = hexToRgb(st.dangerColor || '#E0503C');
+    // accentColor is resolved by the C# from the configured hexes; the border
+    // is the documented fallback if a state file predates the field.
+    var accent = hexToRgb(st.accentColor || st.borderColor || '#2BA61E');
+    var root = document.documentElement.style;
+    var successOutcome = st.result === 'success';
+
+    // The outcome colours the whole wash: chartreuse on a getaway, arrest-red
+    // on a bust, both blended through the aqua accent so it never floods.
+    var tint = successOutcome ? mix(accent, success, 0.42) : mix(accent, danger, 0.42);
+    var skyHi = lighten(tint, 0.55);
+    var skyLo = mix(tint, panel, 0.45);
+
+    root.setProperty('--text', rgba(text, 1));
+    root.setProperty('--panel-hi', rgba(lighten(panel, 0.06), 0.72));
+    root.setProperty('--panel-lo', rgba(panel, 0.52));
+    root.setProperty('--accent', rgba(accent, 1));
+    root.setProperty('--gold', rgba(success, 1));
+    root.setProperty('--success', rgba(success, 1));
+    root.setProperty('--danger', rgba(danger, 1));
+    root.setProperty('--muted', rgba(text, 0.62));
+    root.setProperty('--glass-hairline', rgba(lighten(text, 0.10), 0.20));
+    root.setProperty('--glass-highlight', rgba(lighten(text, 0.20), 0.30));
+    root.setProperty('--read-glow', rgba(panel, 0.85));
+
+    root.setProperty('--wash-a', rgba(skyHi, 0.40));
+    root.setProperty('--wash-b', rgba(mix(tint, panel, 0.30), 0.34));
+    root.setProperty('--wash-hi', rgba(lighten(tint, 0.30), 0.26));
+    root.setProperty('--wash-lo', rgba(mix(panel, accent, 0.20), 0.34));
+    root.setProperty('--orb-a', rgba(lighten(tint, 0.35), 0.38));
+    root.setProperty('--orb-b', rgba(lighten(accent, 0.55), 0.30));
+    root.setProperty('--orb-c', rgba(lighten(tint, 0.65), 0.24));
+    root.setProperty('--orb-d', rgba(mix(accent, success, 0.60), 0.26));
+    root.setProperty('--card-glow', rgba(accent, 0.12));
+    root.setProperty('--sheen', rgba(lighten(text, 0.35), 0.16));
+    root.setProperty('--specular', rgba(lighten(text, 0.45), 0.20));
+
+    var scale = parseFloat(st.scale) || 1;
+    var font = parseFloat(st.fontScale) || 1;
+    root.setProperty('--scale', scale);
+    root.setProperty('--font-scale', font);
+    /* --scale and --font-scale are consumed in CSS (transform + font-size on
+       #card); writing them here as inline styles would fight the slide
+       transform and skip the em cascade. */
+    app.classList.toggle('ambient-off', st.animations === false);
+  }
+
+  function pips(n, max) {
+    n = Math.max(0, parseInt(n, 10) || 0);
+    // maxStrikes drives the pip count; 3 is only the floor so a 0/maxless state
+    // still renders a readable row.
+    var total = Math.max(3, parseInt(max, 10) || 0);
+    var out = '';
+    for (var i = 0; i < n; i++) out += '●';
+    for (var j = n; j < total; j++) out += '○';
+    return out;
+  }
+
+  function addMetaRow(parent, text) {
+    var div = document.createElement('div');
+    div.textContent = text;
+    parent.appendChild(div);
+    return div;
+  }
+
+  /* Shrink-to-fit safety net: the poster is wrapped to its frame width in C#,
+     so this only fires if a hand-edited flavor card or a huge OverlayScale
+     would otherwise overflow the card. */
+  function fitPoster() {
+    var e = elPoster;
+    if (!e) return;
+    e.style.fontSize = '';
+    var cardFont = parseFloat(getComputedStyle(card).fontSize) || 15;
+    var size = cardFont;
+    while (size > cardFont * 0.6 && e.scrollWidth > e.clientWidth) {
+      size -= 1;
+      e.style.fontSize = size + 'px';
+    }
+  }
+
+  function render(st) {
+    if (!st || !st.active || Date.now() >= st.expiresAtMs) { hide(); return; }
+    applyPalette(st);
+    app.classList.add('live');
+
+    if (st.eventId !== lastEventId) {
+      lastEventId = st.eventId;
+      elBanner.textContent = st.banner || '';
+      elPoster.textContent = st.card || '';
+      var success = st.result === 'success';
+      elResult.textContent = success
+        ? (st.crit ? 'CRITICAL SCORE' : 'CLEAN GETAWAY')
+        : (st.crit ? 'BUSTED — WORST CASE' : 'BUSTED');
+
+      // Built with textContent/DOM only: usernames and crime strings are chat
+      // input, and innerHTML here was an injection sink.
+      elMeta.textContent = '';
+      addMetaRow(elMeta, (success ? 'AMOUNT  +' : 'FINE    -') + (st.amount || 0));
+      addMetaRow(elMeta, 'BALANCE ' + (st.balance || 0));
+      addMetaRow(elMeta, 'TIER    ' + (st.tier || ''));
+
+      var strikeRow = document.createElement('div');
+      strikeRow.appendChild(document.createTextNode('STRIKES '));
+      var pipSpan = document.createElement('span');
+      pipSpan.className = 'pips';
+      pipSpan.textContent = pips(st.strikes, st.maxStrikes);
+      strikeRow.appendChild(pipSpan);
+      var threshold = parseInt(st.streakThreshold, 10);
+      if (!(threshold > 0)) threshold = 3;
+      if ((st.streak || 0) >= threshold) {
+        var streakSpan = document.createElement('span');
+        streakSpan.className = 'streak';
+        streakSpan.textContent = '  HOT STREAK x' + st.streak;
+        strikeRow.appendChild(streakSpan);
+      }
+      elMeta.appendChild(strikeRow);
+
+      fitPoster();
+      tickerIndex = 0;
+      startTicker(st.mostWanted || []);
+    }
+
+    card.className = 'on ' + (st.result === 'success' ? 'success' : 'fail') + (st.crit ? ' crit' : '');
+    if (debug) {
+      elDebug.style.display = 'block';
+      elDebug.textContent = 'event ' + st.eventId + ' · hold ' + st.holdSec + 's';
+    }
+  }
+
+  function hide() {
+    card.className = '';
+    app.classList.remove('live');
+    lastEventId = null;
+    stopTicker();
+    // Clear the stale ticker so a re-shown card never inherits the last entry.
+    elTicker.textContent = '';
+  }
+
+  function startTicker(list) {
+    stopTicker();
+    elTicker.textContent = '';
+    if (!list || !list.length) return;
+    var renderTicker = function () {
+      if (!list.length) return;
+      var w = list[tickerIndex % list.length];
+      // textContent/DOM only — a display name is user input.
+      elTicker.textContent = 'MOST WANTED   ';
+      var b = document.createElement('b');
+      b.textContent = w.user || '';
+      elTicker.appendChild(b);
+      elTicker.appendChild(document.createTextNode('   ' + (w.label || '')));
+      tickerIndex++;
+    };
+    renderTicker();
+    tickerTimer = setInterval(renderTicker, 2200);
+  }
+  function stopTicker() { if (tickerTimer) { clearInterval(tickerTimer); tickerTimer = null; } }
+
+  function poll() {
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', 'crime_state.json?t=' + Date.now(), true);
+    xhr.onload = function () {
+      // CEF reports 0 for a successful local file:// read; Chrome reports 200.
+      if (xhr.status !== 200 && xhr.status !== 0) return;
+      var st;
+      try { st = JSON.parse(xhr.responseText); } catch (e) { return; }
+      // Expiry check FIRST: a shown card must hide when its hold elapses even
+      // when the state file is byte-identical to the previous poll. Resetting
+      // lastText means a later active state with the same bytes still renders.
+      if (!st || !st.active || Date.now() >= st.expiresAtMs) {
+        lastText = null;
+        hide();
+        return;
+      }
+      if (xhr.responseText === lastText) return;
+      lastText = xhr.responseText;
+      render(st);
+      if (debug) elDebug.textContent = 'poll ok · event ' + st.eventId;
+    };
+    xhr.send();
+  }
+
+  /* --- demo reel: success -> bust -> crit --- */
+  function pad(s, w) { s = String(s); while (s.length < w) s += ' '; return s.substring(0, w); }
+  function center(s, w) {
+    s = String(s);
+    if (s.length >= w) return s.substring(0, w);
+    var left = Math.floor((w - s.length) / 2);
+    return new Array(left + 1).join(' ') + s + new Array(w - s.length - left + 1).join(' ');
+  }
+  function rule(ch, w) { return new Array(w + 1).join(ch); }
+
+  function demoCard(user, crime, tier, width) {
+    var out = '+' + rule('=', width) + '+\n';
+    out += '|' + center('* * *  WANTED  * * *', width) + '|\n';
+    out += '|' + rule('-', width) + '|\n';
+    out += '|' + pad('ROBBER   ' + user, width) + '|\n';
+    out += '|' + pad('CRIME    ' + crime, width) + '|\n';
+    out += '|' + pad('TIER     ' + tier, width) + '|\n';
+    out += '|' + rule('-', width) + '|\n';
+    out += '+' + rule('=', width) + '+';
+    return out;
+  }
+  function demoBanner(title, sub, width) {
+    var out = '+' + rule('=', width) + '+\n';
+    out += '|' + pad('  ' + title, width) + '|\n';
+    out += '|' + pad('  ' + sub, width) + '|\n';
+    out += '+' + rule('=', width) + '+';
+    return out;
+  }
+
+  function demoReel() {
+    var i = 0;
+    var W = 56;
+    var script = [
+      { active: true, eventId: 21, result: 'success', crit: false, amount: 34, balance: 1204, tier: 'Pro',
+        strikes: 0, streak: 4, maxStrikes: 3, streakThreshold: 3, holdSec: 8,
+        card: demoCard('drewdj4', 'robbed a convenience store', 'Pro', W),
+        banner: demoBanner('C L E A N   G E T A W A Y', 'The take is yours.', W) },
+      { active: true, eventId: 22, result: 'fail', crit: false, amount: 96, balance: 1108, tier: 'Heist',
+        strikes: 2, streak: 0, maxStrikes: 3, streakThreshold: 3, holdSec: 8,
+        card: demoCard('drewdj4', 'stealing a police car', 'Heist', W),
+        banner: demoBanner('B U S T E D', 'The fine is paid.', W) },
+      { active: true, eventId: 23, result: 'success', crit: true, amount: 240, balance: 1348, tier: 'Heist',
+        strikes: 2, streak: 1, maxStrikes: 3, streakThreshold: 3, holdSec: 8,
+        card: demoCard('drewdj4', 'counterfeiting channel points', 'Heist', W),
+        banner: demoBanner('C R I T I C A L !', 'A perfect crime.', W) }
+    ];
+    var step = function () {
+      var st = script[i % script.length];
+      st.expiresAtMs = Date.now() + 8000;
+      st.mostWanted = [{ user: 'drewdj4', label: '1,348 Points' }, { user: 'chatgremlin', label: '980 Points' }];
+      st.scale = 1; st.fontScale = 1; st.animations = true;
+      st.textColor = '#E9EEF3'; st.panelColor = '#0C1116'; st.borderColor = '#2BA61E';
+      st.successColor = '#CCCD25'; st.dangerColor = '#E0503C';
+      st.accentColor = '#98D6E3';
+      render(st);
+      i++;
+    };
+    step();                              // first frame fires immediately
+    setInterval(step, 9000);
+  }
+
+  if (demo) { demoReel(); } else { poll(); pollTimer = setInterval(poll, POLL_MS); }
+})();
+</script>
+</body>
+</html>

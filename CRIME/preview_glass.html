@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<!-- Preview harness: puts the overlay over a busy background so the glass
+     backdrop-filter has something to blur. Not part of the deliverable. -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Crime overlay — glass preview</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; }
+  #bg {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(circle at 20% 25%, #ff5f6d 0%, transparent 45%),
+      radial-gradient(circle at 75% 30%, #ffc371 0%, transparent 40%),
+      radial-gradient(circle at 55% 80%, #4b79a1 0%, transparent 50%),
+      radial-gradient(circle at 30% 85%, #6b4b8a 0%, transparent 45%),
+      linear-gradient(135deg, #2c3e50, #0b0f13);
+  }
+  #bg::after {
+    content: ''; position: absolute; inset: 0;
+    background-image:
+      repeating-linear-gradient(45deg, rgba(255,255,255,0.06) 0 12px, transparent 12px 24px),
+      repeating-linear-gradient(-45deg, rgba(255,255,255,0.05) 0 12px, transparent 12px 24px);
+  }
+  #overlay {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    border: 0; background: transparent;
+  }
+</style>
+</head>
+<body>
+  <div id="bg"></div>
+  <iframe id="overlay" src="crime_overlay.html?demo=1"></iframe>
+</body>
+</html>

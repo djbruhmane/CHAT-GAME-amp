@@ -1,0 +1,38 @@
+{
+  "platform": "twitch",
+  "crit": false,
+  "amount": 34,
+  "balance": 1204,
+  "strikes": 0,
+  "streak": 4,
+  "maxStrikes": 3,
+  "streakThreshold": 3,
+  "cooldownMin": 15,
+  "holdSec": 8,
+  "scale": 1.0,
+  "fontScale": 1.0,
+  "animations": true,
+  "textColor": "#E9EEF3",
+  "panelColor": "#0C1116",
+  "borderColor": "#2BA61E",
+  "successColor": "#CCCD25",
+  "dangerColor": "#E0503C",
+  "accentColor": "#98D5E5",
+  "mostWanted": [
+    {
+      "user": "drewdj4",
+      "label": "1,204 Points"
+    },
+    {
+      "user": "chatgremlin",
+      "label": "980 Points"
+    }
+  ],
+  "active": true,
+  "eventId": 101,
+  "result": "success",
+  "tier": "Pro",
+  "card": "+========================================================+\n|                  * * *  WANTED  * * *                  |\n|--------------------------------------------------------|\n|ROBBER drewdj4                                          |\n|CRIME scammed a viewer                                  |\n|TIER Petty                                              |\n|--------------------------------------------------------|\n+========================================================+",
+  "banner": "+========================================================+\n|  C L E A N   G E T A W A Y                             |\n|  The take is yours.                                    |\n+========================================================+",
+  "expiresAtMs": 1794412730559
+}

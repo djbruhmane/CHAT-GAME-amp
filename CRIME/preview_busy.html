@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<!-- Preview harness: a bright, busy scene so the glass has something to read
+     against. Not part of the deliverable. -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Crime DREAMGLASS — busy preview</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; }
+  #bg {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(circle at 18% 22%, #ff5f6d 0%, transparent 42%),
+      radial-gradient(circle at 78% 28%, #ffc371 0%, transparent 38%),
+      radial-gradient(circle at 58% 82%, #4b79a1 0%, transparent 48%),
+      radial-gradient(circle at 28% 88%, #6b4b8a 0%, transparent 42%),
+      radial-gradient(circle at 92% 62%, #39b56a 0%, transparent 36%),
+      linear-gradient(135deg, #2c3e50, #0b0f13);
+  }
+  #bg::after {
+    content: ''; position: absolute; inset: 0;
+    background-image:
+      repeating-linear-gradient(45deg, rgba(255,255,255,0.08) 0 14px, transparent 14px 28px),
+      repeating-linear-gradient(-45deg, rgba(255,255,255,0.07) 0 14px, transparent 14px 28px);
+  }
+  #overlay { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; }
+</style>
+</head>
+<body>
+  <div id="bg"></div>
+  <iframe id="overlay" src="crime_overlay.html?debug=1"></iframe>
+</body>
+</html>

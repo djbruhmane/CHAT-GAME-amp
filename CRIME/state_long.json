@@ -1,0 +1,38 @@
+{
+  "platform": "twitch",
+  "crit": false,
+  "amount": 88,
+  "balance": 9002,
+  "strikes": 1,
+  "streak": 2,
+  "maxStrikes": 3,
+  "streakThreshold": 3,
+  "cooldownMin": 15,
+  "holdSec": 8,
+  "scale": 1.0,
+  "fontScale": 1.0,
+  "animations": true,
+  "textColor": "#E9EEF3",
+  "panelColor": "#0C1116",
+  "borderColor": "#2BA61E",
+  "successColor": "#CCCD25",
+  "dangerColor": "#E0503C",
+  "accentColor": "#98D5E5",
+  "mostWanted": [
+    {
+      "user": "drewdj4",
+      "label": "1,204 Points"
+    },
+    {
+      "user": "chatgremlin",
+      "label": "980 Points"
+    }
+  ],
+  "active": true,
+  "eventId": 104,
+  "result": "success",
+  "tier": "Heist",
+  "card": "+========================================================+\n|                  * * *  WANTED  * * *                  |\n|--------------------------------------------------------|\n|ROBBER extremely_long_username_that_keeps_going_forever\n|CRIME    running an absolutely enormous ponzi scheme on  |\n|TIER     Heist                                             |\n|--------------------------------------------------------|\n+========================================================+",
+  "banner": "+========================================================+\n|  C L E A N   G E T A W A Y                             |\n|  The take is yours.                                    |\n+========================================================+",
+  "expiresAtMs": 1794412730559
+}

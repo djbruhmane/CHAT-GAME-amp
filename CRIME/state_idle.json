@@ -1,0 +1,38 @@
+{
+  "platform": "twitch",
+  "crit": false,
+  "amount": 0,
+  "balance": 0,
+  "strikes": 0,
+  "streak": 0,
+  "maxStrikes": 3,
+  "streakThreshold": 3,
+  "cooldownMin": 15,
+  "holdSec": 8,
+  "scale": 1.0,
+  "fontScale": 1.0,
+  "animations": true,
+  "textColor": "#E9EEF3",
+  "panelColor": "#0C1116",
+  "borderColor": "#2BA61E",
+  "successColor": "#CCCD25",
+  "dangerColor": "#E0503C",
+  "accentColor": "#98D5E5",
+  "mostWanted": [
+    {
+      "user": "drewdj4",
+      "label": "1,204 Points"
+    },
+    {
+      "user": "chatgremlin",
+      "label": "980 Points"
+    }
+  ],
+  "active": false,
+  "eventId": 0,
+  "result": "",
+  "tier": "",
+  "card": "",
+  "banner": "",
+  "expiresAtMs": 1794412730559
+}
