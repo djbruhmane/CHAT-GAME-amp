@@ -1,0 +1,45 @@
+{
+  "platform": "twitch",
+  "crit": true,
+  "revenge": true,
+  "redHot": true,
+  "amount": 300,
+  "fine": 0,
+  "robberBal": 1264,
+  "victimBal": 0,
+  "heat": 5,
+  "maxHeat": 5,
+  "jailMinutes": 0,
+  "cooldownMinutes": 30,
+  "shieldMinutes": 60,
+  "revengeWindowHours": 24,
+  "pairCooldownMinutes": 120,
+  "holdSec": 8,
+  "scale": 1.0,
+  "fontScale": 1.0,
+  "animations": true,
+  "textColor": "#E9EEF3",
+  "panelColor": "#0C1116",
+  "borderColor": "#2BA61E",
+  "successColor": "#CCCD25",
+  "dangerColor": "#E0503C",
+  "accentColor": "#98D5E5",
+  "mostWanted": [
+    {
+      "user": "drewdj4",
+      "label": "1,204 Points"
+    },
+    {
+      "user": "chatgremlin",
+      "label": "980 Points"
+    }
+  ],
+  "active": true,
+  "eventId": 103,
+  "robber": "chatgremlin",
+  "victim": "drewdj4",
+  "result": "success",
+  "card": "+==================================+\n|        H E I S T   R E P O R T   |\n+==================================+\n| ROBBER  chatgremlin                   |\n| VICTIM  drewdj4                    |\n| TAKE    +300                       |\n| HEAT    \u25cf\u25cf\u25cf\u25cf\u25cf                     |\n+==================================+",
+  "banner": "+==================================+\n|        REVENGE                    |\n|   The score is settled.          |\n+==================================+",
+  "expiresAtMs": 1794425275276
+}

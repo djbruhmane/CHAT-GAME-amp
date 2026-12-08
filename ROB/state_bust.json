@@ -1,0 +1,45 @@
+{
+  "platform": "twitch",
+  "crit": false,
+  "revenge": false,
+  "redHot": false,
+  "amount": 0,
+  "fine": 240,
+  "robberBal": 964,
+  "victimBal": 120,
+  "heat": 0,
+  "maxHeat": 5,
+  "jailMinutes": 45,
+  "cooldownMinutes": 0,
+  "shieldMinutes": 60,
+  "revengeWindowHours": 24,
+  "pairCooldownMinutes": 120,
+  "holdSec": 8,
+  "scale": 1.0,
+  "fontScale": 1.0,
+  "animations": true,
+  "textColor": "#E9EEF3",
+  "panelColor": "#0C1116",
+  "borderColor": "#2BA61E",
+  "successColor": "#CCCD25",
+  "dangerColor": "#E0503C",
+  "accentColor": "#98D5E5",
+  "mostWanted": [
+    {
+      "user": "drewdj4",
+      "label": "1,204 Points"
+    },
+    {
+      "user": "chatgremlin",
+      "label": "980 Points"
+    }
+  ],
+  "active": true,
+  "eventId": 102,
+  "robber": "drewdj4",
+  "victim": "chatgremlin",
+  "result": "fail",
+  "card": "+==================================+\n|        H E I S T   R E P O R T   |\n+==================================+\n| ROBBER  drewdj4                   |\n| VICTIM  chatgremlin               |\n| TAKE    -240                       |\n| HEAT    \u25cf\u25cf\u25cb\u25cb\u25cb                     |\n+==================================+",
+  "banner": "+==================================+\n|        BUSTED                     |\n|   The fine is paid.              |\n+==================================+",
+  "expiresAtMs": 1794425275276
+}

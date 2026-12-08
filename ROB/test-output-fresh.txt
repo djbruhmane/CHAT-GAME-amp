@@ -1,0 +1,167 @@
+=== ROB headless suite ===
+
+[success path + conservation]
+  PASS  robber balance exact
+  PASS  victim balance exact
+  PASS  conservation: robber gain === victim loss
+  PASS  steal is 5-15% of the victim's 1000
+  PASS  victim never below 0
+  PASS  cooldown stamped ~30 min
+  PASS  heat rose to 1
+  PASS  heat timestamp stamped
+  PASS  lifetime earned tracked
+  PASS  victim lifetime lost tracked
+  PASS  heist counted
+  PASS  best take tracked
+  PASS  victim shielded
+  PASS  victim last-robbed-by recorded
+  PASS  chat reply sent
+  PASS  overlay event written
+  PASS  overlay card is an ASCII vault
+  PASS  overlay carries both balances
+  PASS  overlay carries maxHeat
+  PASS  overlay carries shield minutes
+  ..  chat: 💰 HEIST SUCCESS! drewdj4 lifted 50 Points from chatgremlin's vault. (550 | 950) 🔥 Heat 1/5
+[conservation invariant across many heists]
+  PASS  every heist conserves points exactly
+  PASS  no points were created or destroyed
+  PASS  a bust leaves the victim's balance untouched
+  PASS  a bust never credits the victim with the fine
+[steal percent within 5-15% over 10,000]
+  ..  observed steal band over 10000: min 5.00%  max 15.00%  mean 10.02%
+  PASS  min observed percent >= 4.9
+  PASS  max observed percent <= 15.1
+  PASS  mean observed percent ~10 (9-11)
+[steal cap and minimum]
+  PASS  cap respected (amount <= 150)
+  PASS  minimum steal is 1 (victim 20 -> 1..3)
+  PASS  victim balance after min steal is exact
+  PASS  victim with 1 point ends at 0, never negative
+[fine percent band + clamps]
+  PASS  fine is 20% of 1000 = 200
+  PASS  victim balance untouched on a bust
+  PASS  fine clamped up to 25
+  PASS  fine clamped down to 250
+[addicted fine x1.25]
+  PASS  addicted fine is 200 x 1.25 = 250
+[critical outcomes]
+  PASS  crit success doubles the steal (100 -> 200, cap 300)
+  PASS  victim loss equals the doubled take
+  PASS  crit chat reply sent
+  PASS  crit fail doubles the fine (200 -> 400)
+  PASS  crit fail jail x1.5 (45 -> ~68 min)
+  PASS  crit fail chat reply sent
+[heat decays with idle time]
+  PASS  heat 5 with 2.5 idle hours -> 3, +1 success = 4
+[failure resets heat but NOT the timestamp]
+  PASS  heat reset to 0 on a bust
+  PASS  heat timestamp untouched on a bust (old bug 4)
+[success rate floored at 5%]
+  PASS  observed success ~5% (observed 4.62%)
+[RED HOT steal bonus + doubled jail]
+  PASS  RED HOT steal is 100 x 1.5 = 150 (still capped)
+  PASS  RED HOT surfaced in chat
+  PASS  RED HOT surfaced on the overlay
+  PASS  RED HOT jail doubled (45 -> ~90 min)
+[victim shield blocks and consumes nothing]
+  PASS  shielded attempt sends the distinct message
+  PASS  shielded attempt moves no points
+  PASS  shielded attempt consumes no cooldown
+[per-pair cooldown blocks repeat targeting]
+  PASS  pair cooldown sends the distinct message
+  PASS  pair cooldown moves no points
+  PASS  pair cooldown consumes no robber cooldown
+[revenge window]
+  PASS  revenge inside 24h sends the REVENGE banner
+  PASS  revenge surfaced on the overlay
+  PASS  revenge after 24h is normal (no banner)
+[jail vs cooldown timestamps]
+  PASS  success stamps ~30 min
+  PASS  success cooldown uses the lay-low flavor
+  PASS  failure stamps ~45 min in the slammer
+  PASS  failure does not stamp the lay-low cooldown
+  PASS  failure cooldown uses the jail flavor
+[cross-platform policy]
+  PASS  cross-platform attempt sends the turf message
+  PASS  cross-platform: YouTube balance untouched
+  PASS  cross-platform: Twitch balance untouched
+  PASS  cross-platform: no YouTube rob vars written
+  PASS  cross-platform: no Twitch rob vars written
+  PASS  cross-platform: no overlay event
+  PASS  Twitch heist leaves the YouTube ledger untouched
+  PASS  Twitch heist conserves its own ledger
+[target resolution]
+  PASS  targetUserId arg resolves
+  PASS  @name from the message resolves
+  PASS  unknown name sends the can't-see-them reply
+  PASS  missing target sends the usage reply
+  PASS  user + input0 args resolve (the old game's arg names)
+  PASS  targetPlatform declares different turf
+  PASS  targetPlatform turf attempt moves no points
+[self-rob blocked]
+  PASS  self-rob sends the distinct message
+  PASS  self-rob moves no points
+[minimum balances]
+  PASS  robber below 30 is refused
+  PASS  victim below 20 is refused
+[Enabled = false]
+  PASS  polite disabled message
+  PASS  balance untouched
+  PASS  no cooldown stamped
+  PASS  no overlay event
+[FreeGame mode]
+  PASS  chat message still fires
+  PASS  overlay event still fires
+  PASS  robber balance does not move
+  PASS  victim balance does not move
+  PASS  lifetime earned not tracked
+[platform isolation]
+  PASS  YouTube balance moved
+  PASS  Twitch balance untouched
+  PASS  Twitch cooldown untouched
+  PASS  YouTube cooldown stamped
+  PASS  reply routed to YouTube
+  PASS  no Twitch reply
+[blocked user]
+  PASS  blocked user is silently ignored
+  PASS  blocked user moves no points
+[leaderboard]
+  PASS  leaderboard has an entry
+  PASS  top entry is the robber
+  PASS  top entry earned matches
+  PASS  victim entry carries its loss
+  PASS  most-wanted ticker populated
+[overlay state lifecycle]
+  PASS  state active on resolve
+  PASS  event id non-zero
+  PASS  card is an ASCII vault poster
+  PASS  banner populated
+  PASS  most-wanted ticker populated
+  PASS  state carries maxHeat
+  PASS  state carries shield minutes
+  PASS  state carries revenge window
+  PASS  expires in the future
+  PASS  active flips false after hold duration
+[overlay auto-hide leaves the state file stable]
+  PASS  state active before expiry
+  PASS  inactive state is byte-stable across writes
+  PASS  state is inactive after expiry
+[atomic write stress]
+  PASS  reader completed 4254 reads
+  PASS  zero torn reads
+[self-install of all four assets]
+  PASS  overlay html installed
+  PASS  state json installed
+  PASS  flavor json installed
+  PASS  leaderboard json installed
+  PASS  settings json installed
+  PASS  overlay carries the version marker
+  PASS  overlay is the Clear Glass theme
+  PASS  overlay uses the channel palette
+  PASS  overlay uses the palette panel
+  PASS  overlay polls rob_state.json
+  PASS  overlay uses textContent for dynamic strings
+  PASS  overlay accepts status 0 and 200
+  PASS  flavor title derived
+
+=== 133 passed, 0 failed ===

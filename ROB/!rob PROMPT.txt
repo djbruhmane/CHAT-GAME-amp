@@ -1,0 +1,331 @@
+`# ROB — full rebuild brief
+
+Read Z:\HERMES\PROJECTS\OVERLAY_STANDARD.md first — it applies in full. Rebuild the old !rob @target game from scratch at Z:\HERMES\PROJECTS\rob\ as rob.cs, using hold_the_line.cs as the architectural reference and crime.cs (same folder structure, v2 overlay) as the nearest sibling: same single-atomic-execution shape, same assets/settings/logging pattern, same harness standard. The old code (pasted after this brief) is a feature spec ONLY.
+
+This is a two-player economy game: a robber attempts to steal from a victim. That second balance is the entire difference from crime — correctness of the two-sided transfer is the highest priority in the suite. Conservation of points on a platform is a suite-wide invariant, not a single test.
+Preamble: diagnosed bugs in the old game — do not re-import
+
+    Twitch-only target resolution (Tawmae GetUserInfo was the whole mechanism).
+    String-everything economy: points, heat, and cooldowns stored as strings and re-parsed; a malformed value silently zeroes. Use ticks (long) for timestamps and long for points/heat, persisted user vars, like crime.
+    No overlay, no stats, no settings file — all tuning was compile-time constants.
+    Heat-decay bug: rob_heat_time was reset on failure, so getting caught silently decayed heat during jail. In the rebuild, heat timestamps update on SUCCESS only; failure resets heat to 0 without touching the timestamp.
+
+CRITICAL: target resolution without Tawmae
+
+The old game died on this. Resolve a chat-typed name to platform + userId with pure CPH API:
+
+    Accept @name, bare name, or Streamer.bot's populated targetUser / targetUserName / targetUserId args when present.
+    Before writing any lookup code: dump C:\Streamer.bot\Streamer.bot.Plugin.Interface.dll with Mono.Cecil (same as the crime apidump) and identify which by-name user lookup actually exists in the installed version. Do NOT guess a signature. Record the chosen call, its exact signature, and the evidence in TEST_PLAN.md.
+    If no by-name lookup exists for a platform, the fallback path: use targetUserId when Streamer.bot populated it; otherwise reply "@{robber}, I can't see them — they may need to chat first, or you mistyped the name." Document this limitation prominently in WIRING.md and TROUBLESHOOTING.md.
+    Identity is always platform:uid. Robber and victim resolve independently.
+
+CROSS-PLATFORM POLICY (locked decision)
+
+Same-platform targets only. A robber may only target users on their own platform. Attempting a cross-platform name replies: "@{robber}, they're beyond your reach — different turf." No points move. Do not house-fund or fraction cross-platform loot. The suite must prove both ledgers stay solvent and points never teleport between a Twitch balance and a YouTube balance.
+Game mechanics
+
+Keep from the old design (every value moves to ROB-Settings.json):
+
+    !rob @target; robber needs ≥ MinRobberBalance (30); victim needs ≥ MinTargetBalance (20); self-rob blocked.
+    Success steals 5–15% of the VICTIM's balance, hard cap MaxStealCap (150), minimum 1.
+    Failure fines the robber 20% of their OWN balance, min 25 / max 250, addicted ×1.25.
+    Success cooldown 30 min; failure jail 45 min — per-user "not before" tick vars, not strings. Cooldown/jail messaging keeps the old game's distinct flavor ("lay low" vs "in the slammer").
+    Heat: +1 per success (cap 5), −1 per idle hour, −5% success per heat level, success floored at 5%. Getting caught resets heat to 0 (timestamp untouched — see bug 4).
+    Addicted: flat replacement base rate (18%), THEN subtract heat penalty, THEN floor at 5% — document this ordering in code comments and TEST_PLAN.md; it is intentionally NOT crime's multiplier semantics. Fines ×1.25. Same three-way detection as crime (legacy addicted var + settings lists + groups).
+
+New depth:
+
+    Victim shields: after a successful robbery the victim is unrobbable for 60 min (config). Attempting a shielded target → distinct message, no cooldown consumed, no roll.
+    Per-pair cooldown: same robber can't target the same victim within 120 min (config), success or failure.
+    RED HOT risk curve: at max heat (5/5), success steals +50% (config, still capped) but failure jail is DOUBLED. Chat/overlay must surface the RED HOT state.
+    Critical outcomes: 5% crit-success steals double (capped at 2× MaxStealCap); 5% crit-fail pays double fine and jail ×1.5.
+    Revenge: if someone robbed YOU within the last 24h (persist victim-side rob_last_robbed_by = platform:uid + timestamp), robbing them back gets +10% success (config) and a distinct REVENGE banner on chat + overlay.
+    Full ROB-Settings.json in the established pattern: Enabled, FreeGame (no points move, everything else runs), per-platform enable flags, blocked/addicted users+groups, ClampBalanceAtZero, NumberSeparator, every tuning constant above, all chat templates with tokens ({robber} {target} {amount} {robberBal} {targetBal} {heat} {fine} {time} {points}), LogToFile + daily ROB-log-*.txt, Chat Games\Rob\ base folder. ObjectCreationHandling.Replace everywhere a list deserializes.
+    Native CommandSetUserCooldownDuration convenience (like crime) with the user-var gate authoritative; command ID is a const with placeholder + header comment.
+    Stats + leaderboard: per-user rob_earned, rob_lost (as victim), rob_fined, rob_heists, rob_busts, rob_besttake; leaderboard.json top-10 by earned feeding a most-wanted ticker.
+
+Overlay (self-installing, OVERLAY_STANDARD.md v1)
+
+    Overlay\rob_overlay.html + rob_state.json + flavor.json + leaderboard.json; same Ensure/Load/WriteAtomic pattern; rob-overlay-version: 1, OverlayAssetVersion = 1.
+    Event card: "HEIST REPORT" — ASCII vault-poster frame, robber name → victim name, amount, heat pips, success/bust/crit/revenge banners, both balances after. Hold ~8s (config), slide out, fully transparent when idle.
+    POSSESSED CRT SKIN block; Chartreuse flash on heist, Amber on bust.
+    Born with the crime v2 fixes (this is v1 — it cannot inherit them by upgrade): expiry/inactive check ABOVE the diff gate in poll(); textContent/DOM-only for all chat-derived strings; XHR accepts status 0 and 200; OverlayScale actually consumed by CSS; maxStrikes-equivalents (maxHeat, revenge threshold, shield) delivered in the event JSON, nothing hardcoded in JS.
+    ?demo=1 reel: success heist at heat 2 → bust with jail → crit revenge heist at RED HOT. ?debug=1 badge per the standard.
+
+Harness + verification (same standard as crime)
+
+    Corrected stub → net48 compile, 0 warnings 0 errors. API surface from the DLL dump, not assumption.
+    Headless suite driving Execute() via fake args. All the crime-suite analogs (Enabled, FreeGame, platform flags, blocked users, cooldown gates, atomic-write stress with concurrent reader, self-install of all four assets, version marker) PLUS:
+        Conservation invariant on every economic test: robber gain === victim loss; victim never below 0; both balances exact.
+        Steal percent within 5–15% over N=10,000; cap and min-1 respected.
+        Fine percent band; min/max clamps; addicted ×1.25.
+        Heat: +1 on success, −1/hour decay, failure resets heat but does NOT touch heat timestamp (regression test for old bug 4).
+        5% success floor at max heat; RED HOT bonus steal and doubled jail both fire.
+        Victim shield blocks with distinct message and consumes nothing; per-pair cooldown blocks repeat targeting.
+        Revenge: within 24h → +10% and REVENGE banner; after 24h → normal.
+        Jail vs cooldown timestamps on the right outcomes.
+        Cross-platform policy: attempted cross-platform rob → turf message, zero points moved, zero vars written.
+        Overlay: event written on resolve; scripted auto-hide test with file hash-compare (crime v2 lesson — card must hide with NO state change after expiry); ticker XSS test (username containing renders literally).
+    Browser render pass: all card states, skin layers, transparent idle, demo reel.
+    Docs: WIRING.md (target-resolution caveat front and center), TEST_PLAN.md (incl. the auto-hide test as a permanent entry), TROUBLESHOOTING.md ("can't find user" → resolution path; "points didn't move" → FreeGame/points var; "shielded"/"different turf" → expected behavior).
+
+Do not change the crime or hold-the-line projects. Deliver rob.cs + docs + verification output with real numbers.`
+
+
+Old Code:
+using System;
+using Newtonsoft.Json.Linq;
+using TawmaeUI;
+
+public class CPHInline
+{
+    private string _eN = "LOYALTY POINTS";
+    TawmaeUI.Tawmae ui;
+    string extensionName;
+    string extensionVersion;
+    string globalVariableName;
+
+    // ===== CONFIGURATION (tune these) =====
+    private const int COOLDOWN_MINUTES      = 30;   // cooldown after a SUCCESSFUL heist
+    private const int JAIL_MINUTES          = 45;   // longer lockout after getting CAUGHT
+    private const int BASE_SUCCESS_RATE     = 30;   // 30% base success
+    private const int ADDICTED_SUCCESS_RATE = 18;   // 18% if addicted
+    private const int HEAT_PENALTY          = 5;    // -5% success per heat level
+    private const int MAX_HEAT              = 5;    // hard cap on heat (max -25%)
+    private const int STEAL_MIN_PERCENT     = 5;    // steal between 5%...
+    private const int STEAL_MAX_PERCENT     = 15;   // ...and 15% of target balance
+    private const int MAX_STEAL_CAP         = 150;  // hard cap per heist
+    private const int FINE_PERCENT          = 20;   // fail = lose 20% of YOUR OWN balance
+    private const int FINE_MIN              = 25;   // ...but never less than this
+    private const int FINE_MAX              = 250;  // ...and never more than this
+    private const double ADDICTED_FINE_MULT = 1.25; // addicts pay 25% more when caught
+    private const int MIN_ROBBER_BALANCE    = 30;   // must have skin in the game
+    private const int MIN_TARGET_BALANCE    = 20;   // can't rob the destitute
+    // ====================================
+
+    public bool Execute()
+    {
+        // ===== TAWMAE INIT =====
+        InitializeUI();
+        if (ui == null || !ui.CheckSettingsInit()) { CPH.LogError("Rob: Tawmae UI not initialized"); return false; }
+        globalVariableName = ui.GetValue<string?>(extensionName, "globalVariableName") ?? "points";
+
+        // ===== GET ROBBER INFO =====
+        CPH.TryGetArg("user", out string robberName);
+        CPH.TryGetArg("userId", out string robberId);
+        CPH.TryGetArg("userType", out string robberTypeStr);
+        bool robberIsYT = string.Equals(robberTypeStr, "youtube", StringComparison.OrdinalIgnoreCase);
+
+        // ===== GET TARGET INFO =====
+        CPH.TryGetArg("targetUser", out string targetName);
+        CPH.TryGetArg("targetUserName", out string targetDisplayName);
+        CPH.TryGetArg("targetUserId", out string targetId);
+        CPH.TryGetArg("targetPlatform", out string targetTypeStr);
+        bool targetIsYT = string.Equals(targetTypeStr, "youtube", StringComparison.OrdinalIgnoreCase);
+
+        if (string.IsNullOrEmpty(targetName) && string.IsNullOrEmpty(targetDisplayName))
+            CPH.TryGetArg("input0", out targetName);
+
+        if (string.IsNullOrEmpty(targetName) && string.IsNullOrEmpty(targetDisplayName))
+        {
+            SendReply($"{robberName}, who are you trying to rob? Usage: !rob @username", robberIsYT);
+            return false;
+        }
+
+        targetName = (targetName ?? targetDisplayName).Replace("@", "").Trim();
+        if (string.IsNullOrEmpty(targetDisplayName)) targetDisplayName = targetName;
+
+        if (string.IsNullOrEmpty(targetId))
+        {
+            if (targetIsYT)
+            {
+                var info = ui.GetYouTubeUserInfo(targetName);
+                if (!info.UserExists) { SendReply($"{robberName}, could not find YouTube user: {targetName}", robberIsYT); return false; }
+                targetId = info.UserId;
+                targetDisplayName = info.UserName;
+            }
+            else
+            {
+                var info = ui.GetUserInfo(targetName);
+                if (!info.UserExists) { SendReply($"{robberName}, could not find Twitch user: {targetName}", robberIsYT); return false; }
+                targetId = info.UserId;
+                targetDisplayName = info.UserName;
+            }
+        }
+
+        // ===== VALIDATION =====
+        if (robberId == targetId && robberIsYT == targetIsYT)
+        {
+            SendReply($"{robberName}, you can't rob yourself. The streets don't work like that.", robberIsYT);
+            return false;
+        }
+
+        DateTime now = DateTime.UtcNow;
+
+        // ===== COOLDOWN / JAIL CHECK =====
+        string nextAllowedStr = GetUserVar(robberId, robberIsYT, "rob_next_allowed");
+        if (!string.IsNullOrEmpty(nextAllowedStr) && DateTime.TryParse(nextAllowedStr, out DateTime nextAllowed))
+        {
+            var remaining = nextAllowed.ToUniversalTime() - now;
+            if (remaining.TotalSeconds > 0)
+            {
+                int minsLeft = (int)Math.Ceiling(remaining.TotalMinutes);
+                string flavor = remaining.TotalMinutes > COOLDOWN_MINUTES ? "You're still in the slammer" : "You need to lay low";
+                SendReply($"{robberName}, {flavor}. Try again in {minsLeft} min.", robberIsYT);
+                return false;
+            }
+        }
+
+        // ===== BALANCES =====
+        long robberBal = GetBalance(robberId, robberIsYT);
+        long targetBal = GetBalance(targetId, targetIsYT);
+
+        if (robberBal < MIN_ROBBER_BALANCE)
+        {
+            SendReply($"{robberName}, you need at least {MIN_ROBBER_BALANCE} points to risk a heist!", robberIsYT);
+            return false;
+        }
+        if (targetBal < MIN_TARGET_BALANCE)
+        {
+            SendReply($"{robberName}, {targetDisplayName} is too broke to rob. Find a richer mark.", robberIsYT);
+            return false;
+        }
+
+        // ===== HEAT (NOTORIETY) =====
+        // Heat rises on every successful heist, falls 1/hour while you lay low.
+        int heat = 0;
+        string heatStr = GetUserVar(robberId, robberIsYT, "rob_heat");
+        if (int.TryParse(heatStr, out int parsedHeat)) heat = parsedHeat;
+
+        string heatTimeStr = GetUserVar(robberId, robberIsYT, "rob_heat_time");
+        if (!string.IsNullOrEmpty(heatTimeStr) && DateTime.TryParse(heatTimeStr, out DateTime heatTime))
+        {
+            double hoursIdle = (now - heatTime.ToUniversalTime()).TotalHours;
+            int decay = (int)Math.Floor(hoursIdle);
+            if (decay > 0) heat = Math.Max(0, heat - decay);
+        }
+        if (heat > MAX_HEAT) heat = MAX_HEAT;
+
+        // ===== ADDICTED CHECK =====
+        bool isAddicted = false;
+        string addictedStr = GetUserVar(robberId, robberIsYT, "addicted");
+        if (!string.IsNullOrEmpty(addictedStr) && addictedStr.Equals("true", StringComparison.OrdinalIgnoreCase))
+            isAddicted = true;
+
+        // Effective success: base minus heat penalty, floored at 5% so it's never truly hopeless
+        int baseRate = isAddicted ? ADDICTED_SUCCESS_RATE : BASE_SUCCESS_RATE;
+        int successRate = baseRate - (heat * HEAT_PENALTY);
+        if (successRate < 5) successRate = 5;
+
+        // ===== THE HEIST =====
+        int roll = CPH.Between(1, 100);
+        bool success = roll <= successRate;
+
+        if (success)
+        {
+            int pct = CPH.Between(STEAL_MIN_PERCENT, STEAL_MAX_PERCENT);
+            long stolen = (long)(targetBal * pct / 100.0);
+            if (stolen < 1) stolen = 1;
+            if (stolen > MAX_STEAL_CAP) stolen = MAX_STEAL_CAP;
+            if (stolen > targetBal) stolen = targetBal;
+
+            UpdateBalance(robberId, robberIsYT, stolen);
+            UpdateBalance(targetId, targetIsYT, -stolen);
+
+            // Heat up
+            heat = Math.Min(MAX_HEAT, heat + 1);
+            SetUserVar(robberId, robberIsYT, "rob_heat", heat.ToString());
+            SetUserVar(robberId, robberIsYT, "rob_heat_time", now.ToString("o"));
+
+            // Success cooldown
+            SetUserVar(robberId, robberIsYT, "rob_next_allowed", now.AddMinutes(COOLDOWN_MINUTES).ToString("o"));
+
+            long newRobberBal = GetBalance(robberId, robberIsYT);
+            long newTargetBal = GetBalance(targetId, targetIsYT);
+
+            string heatTag = heat >= MAX_HEAT
+                ? $" 🔥 Heat {heat}/{MAX_HEAT} — you're RED HOT, next attempt is {successRate}%."
+                : (heat > 1 ? $" 🔥 Heat {heat}/{MAX_HEAT}." : "");
+
+            SendReply($"💰 HEIST SUCCESS! {robberName} lifted {stolen} pts from {targetDisplayName}'s vault. ({newRobberBal} | {newTargetBal}){heatTag}", robberIsYT);
+        }
+        else
+        {
+            // FINE = % of robber's OWN balance — this is the actual gamble
+            long fine = (long)(robberBal * FINE_PERCENT / 100.0);
+            if (isAddicted) fine = (long)(fine * ADDICTED_FINE_MULT);
+            if (fine < FINE_MIN) fine = FINE_MIN;
+            if (fine > FINE_MAX) fine = FINE_MAX;
+            if (fine > robberBal) fine = robberBal;
+
+            UpdateBalance(robberId, robberIsYT, -fine);
+
+            // Heat resets — you got pinched
+            SetUserVar(robberId, robberIsYT, "rob_heat", "0");
+            SetUserVar(robberId, robberIsYT, "rob_heat_time", now.ToString("o"));
+
+            // Jail cooldown (longer)
+            SetUserVar(robberId, robberIsYT, "rob_next_allowed", now.AddMinutes(JAIL_MINUTES).ToString("o"));
+
+            long newRobberBal = GetBalance(robberId, robberIsYT);
+
+            string heatNote = heat > 0 ? $" Your heat ({heat}) got you pinched." : "";
+            string addictedNote = isAddicted ? " (addict fine +25%)" : "";
+
+            SendReply($"🚔 BUSTED! {robberName} tripped the alarm at {targetDisplayName}'s place and paid a {fine} pt fine. Balance: {newRobberBal}.{heatNote}{addictedNote}", robberIsYT);
+        }
+
+        return true;
+    }
+
+    // ===== PLATFORM-AWARE REPLY HELPER =====
+    private void SendReply(string message, bool isYouTube)
+    {
+        if (isYouTube) CPH.SendYouTubeMessage(message);
+        else CPH.SendMessage(message);
+    }
+
+    // ===== TAWMAE BALANCE / VAR HELPERS =====
+    private long GetBalance(string id, bool isYT)
+    {
+        string raw = GetUserVar(id, isYT, globalVariableName);
+        long.TryParse(raw, out long val);
+        return val;
+    }
+
+    private void UpdateBalance(string id, bool isYT, long amount)
+    {
+        long cur = GetBalance(id, isYT);
+        long newBal = cur + amount;
+        if (newBal < 0) newBal = 0;
+        SetUserVar(id, isYT, globalVariableName, newBal.ToString());
+    }
+
+    private string GetUserVar(string id, bool isYT, string key)
+    {
+        return isYT
+            ? CPH.GetYouTubeUserVarById<string>(id, key, true)
+            : CPH.GetTwitchUserVarById<string>(id, key, true);
+    }
+
+    private void SetUserVar(string id, bool isYT, string key, string val)
+    {
+        if (isYT) CPH.SetYouTubeUserVarById(id, key, val, true);
+        else CPH.SetTwitchUserVarById(id, key, val, true);
+    }
+
+    // ===== TAWMAE UI BOILERPLATE =====
+    private void InitializeUI()
+    {
+        if (ui == null) { GetExtensionInfo(); ui = new Tawmae(CPH, extensionName, extensionVersion, false); }
+    }
+    public void GetExtensionInfo()
+    {
+        if (string.IsNullOrEmpty(extensionName))
+        {
+            CPH.ExecuteMethod($"{_eN} Version Check", "Execute");
+            CPH.TryGetArg("extensionName", out extensionName);
+            CPH.TryGetArg("extensionVersion", out extensionVersion);
+        }
+    }
+}

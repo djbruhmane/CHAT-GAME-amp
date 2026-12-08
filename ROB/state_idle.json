@@ -1,0 +1,45 @@
+{
+  "platform": "twitch",
+  "crit": false,
+  "revenge": false,
+  "redHot": false,
+  "amount": 0,
+  "fine": 0,
+  "robberBal": 0,
+  "victimBal": 0,
+  "heat": 0,
+  "maxHeat": 5,
+  "jailMinutes": 0,
+  "cooldownMinutes": 0,
+  "shieldMinutes": 60,
+  "revengeWindowHours": 24,
+  "pairCooldownMinutes": 120,
+  "holdSec": 8,
+  "scale": 1.0,
+  "fontScale": 1.0,
+  "animations": true,
+  "textColor": "#E9EEF3",
+  "panelColor": "#0C1116",
+  "borderColor": "#2BA61E",
+  "successColor": "#CCCD25",
+  "dangerColor": "#E0503C",
+  "accentColor": "#98D5E5",
+  "mostWanted": [
+    {
+      "user": "drewdj4",
+      "label": "1,204 Points"
+    },
+    {
+      "user": "chatgremlin",
+      "label": "980 Points"
+    }
+  ],
+  "active": false,
+  "eventId": 0,
+  "robber": "",
+  "victim": "",
+  "result": "",
+  "card": "",
+  "banner": "",
+  "expiresAtMs": 1794425275276
+}

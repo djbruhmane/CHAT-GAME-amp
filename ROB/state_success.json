@@ -1,0 +1,45 @@
+{
+  "platform": "twitch",
+  "crit": false,
+  "revenge": false,
+  "redHot": false,
+  "amount": 42,
+  "fine": 0,
+  "robberBal": 1204,
+  "victimBal": 78,
+  "heat": 2,
+  "maxHeat": 5,
+  "jailMinutes": 0,
+  "cooldownMinutes": 30,
+  "shieldMinutes": 60,
+  "revengeWindowHours": 24,
+  "pairCooldownMinutes": 120,
+  "holdSec": 8,
+  "scale": 1.0,
+  "fontScale": 1.0,
+  "animations": true,
+  "textColor": "#E9EEF3",
+  "panelColor": "#0C1116",
+  "borderColor": "#2BA61E",
+  "successColor": "#CCCD25",
+  "dangerColor": "#E0503C",
+  "accentColor": "#98D5E5",
+  "mostWanted": [
+    {
+      "user": "drewdj4",
+      "label": "1,204 Points"
+    },
+    {
+      "user": "chatgremlin",
+      "label": "980 Points"
+    }
+  ],
+  "active": true,
+  "eventId": 101,
+  "robber": "drewdj4",
+  "victim": "chatgremlin",
+  "result": "success",
+  "card": "+==================================+\n|        H E I S T   R E P O R T   |\n+==================================+\n| ROBBER  drewdj4                   |\n| VICTIM  chatgremlin               |\n| TAKE    +42                       |\n| HEAT    \u25cf\u25cf\u25cb\u25cb\u25cb                     |\n+==================================+",
+  "banner": "+==================================+\n|        CLEAN GETAWAY              |\n|   The take is yours.             |\n+==================================+",
+  "expiresAtMs": 1794425275276
+}
