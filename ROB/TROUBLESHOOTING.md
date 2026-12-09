@@ -7,11 +7,12 @@ behaviour most likely to confuse people because the old game only ever worked on
 
 | Cause | Check |
 | --- | --- |
-| **YouTube or Kick, no target info wired** | There is no by-name user lookup for those platforms in Streamer.bot v0.2.4. Only `TwitchGetUserInfoByLogin` exists. A typed name can only resolve if Streamer.bot populated `targetUserId`. |
-| **The target has never chatted** | Twitch's lookup finds anybody on Twitch; YouTube/Kick need the person to exist in Streamer.bot's user store. Have them chat once. |
+| **YouTube or Kick, typed name** | There is no by-name user lookup for those platforms in Streamer.bot. Only Twitch has one. A typed YouTube or Kick name can only resolve if Streamer.bot populated `targetUserId`. Add an **Add Target Info** action (see WIRING.md). |
+| **The target has never chatted** | Twitch's lookup finds anybody on Twitch. YouTube/Kick need Streamer.bot to know the person, so have them chat once. |
 | **Typo / wrong case** | The lookup is case-insensitive on login, but a typo is a typo. |
 | **`targetUserName` populated without `targetUserId` on YouTube/Kick** | Without a by-name lookup there is nothing to resolve the name to. Wire an **Add Target Info** action into the command so `targetUserId` is populated. |
 | **No target at all** | You get the usage line instead: `who are you trying to rob? Usage: !rob @username`. |
+| **Target is the channel's bot or broadcaster** | Those accounts are never valid victims. You get the "off limits" line. |
 
 **How to make YouTube/Kick work:** add an **Add Target Info** action to the `!rob` command's action
 list, above the Execute Code sub-action. Streamer.bot's variable list then exposes
@@ -119,7 +120,8 @@ since — `active` is cleared on the next `!rob` execution.
 | **"in the slammer" every time** | `rob_jail_until` — 45 min after a bust, doubled to ~90 at max heat, ×1.5 on a crit fail. |
 | **Cooldown message says seconds** | Under 90 seconds left the message switches to seconds by design. |
 | **The take seems small** | The steal is 5–15% of the **victim's** balance, capped at `MaxStealCap` (150). Robbing a poor viewer yields little by design. |
-| **The fine seems big** | 20% of **your own** balance, clamped to [25, 250]. Addicted users pay ×1.25. Crit fails pay double. |
+| **The fine seems big** | 20% of **your own** balance, clamped to [25, 250]. Addicted users pay ×1.25. Crit fails pay double. The fine is never more than your balance. |
+| **A random twist fired** | `TwistChance` (default 0.25) decides whether an attempt gets a twist. A twist scales only the take (success) or the fine (fail), and its text appears in chat and on the card. |
 | **RED HOT gives more but hurts more** | At heat 5/5 the take is ×1.5 (still capped) and a bust is a ~90 min slammer. Intentional risk curve. |
 | **Heat will not go away** | Heat only decays with **idle time** — one level per `HeatDecayHours` (default 1). A bust resets it to 0 immediately, but the `rob_heat_time` timestamp is deliberately **not** touched, so the old game's "heat silently decayed during jail" bug cannot come back. |
 | **Addicted user has terrible odds** | Addicted users get a flat 18% base rate (not a multiplier), then the heat penalty is subtracted, then the 5% floor applies. At heat 5 that is 18 − 25 → floored to 5%. |

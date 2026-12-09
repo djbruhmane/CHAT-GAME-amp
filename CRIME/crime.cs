@@ -52,6 +52,15 @@ public class CrimeDef
     public string Tier { get; set; } = "Petty";
 }
 
+public class CrimeEvent
+{
+    public string Name { get; set; } = "";
+    public string Outcome { get; set; } = "success";   // "success" | "fail"
+    public int Weight { get; set; } = 1;
+    public double Multiplier { get; set; } = 1.0;
+    public string Text { get; set; } = "";
+}
+
 public class Settings
 {
     // --- master switches ---
@@ -77,7 +86,12 @@ public class Settings
     public string PointsVarName { get; set; } = "Points";
 
     // --- crime tuning ---
-    public int CooldownMinutes { get; set; } = 15;
+    public int CooldownMinutes { get; set; } = 15;                 // base wait after any crime
+    // Dynamic cooldown: a recent rap sheet makes you wait longer, a hot streak
+    // lets you go sooner. Both are applied to CooldownMinutes, never below MinCooldownMinutes.
+    public int CaughtCooldownPenaltyMinutes { get; set; } = 5;     // extra minutes per active strike
+    public int HotStreakCooldownCutMinutes { get; set; } = 2;      // minutes cut per success past the streak threshold
+    public int MinCooldownMinutes { get; set; } = 5;               // floor for the dynamic cooldown
     public double AddictedMultiplier { get; set; } = 0.5;       // success rate x this for addicted users
     public int MaxStrikes { get; set; } = 3;
     public double StrikeFineMultiplier { get; set; } = 0.25;    // fine x (1 + this x strikes)
@@ -87,6 +101,15 @@ public class Settings
     public double CritFailChance { get; set; } = 0.05;
     public double CritMultiplier { get; set; } = 1.5;
     public int StreakAnnounceThreshold { get; set; } = 3;
+    public double EventChance { get; set; } = 0.20;                // chance a random event fires on a crime
+    public List<CrimeEvent> Events { get; set; } = new List<CrimeEvent>
+    {
+        new CrimeEvent { Name = "Tip-off", Outcome = "success", Weight = 3, Multiplier = 1.25, Text = "📞 An anonymous tip-off. The take is bigger." },
+        new CrimeEvent { Name = "Lucky break", Outcome = "success", Weight = 2, Multiplier = 1.5, Text = "🍀 A lucky break. Jackpot." },
+        new CrimeEvent { Name = "Witness", Outcome = "success", Weight = 2, Multiplier = 0.6, Text = "👀 A witness saw it. The take is smaller." },
+        new CrimeEvent { Name = "Cop bribed", Outcome = "fail", Weight = 2, Multiplier = 0.5, Text = "💵 You bribed the desk sergeant. The fine is cut." },
+        new CrimeEvent { Name = "Bodycam", Outcome = "fail", Weight = 2, Multiplier = 1.5, Text = "🎥 Bodycam footage. The fine is up." }
+    };
 
     // --- crime table ---
     public List<CrimeTier> Tiers { get; set; } = new List<CrimeTier>
@@ -136,8 +159,8 @@ public class Settings
     public bool LogToFile { get; set; } = true;
 
     // --- chat templates ({user} {crime} {amount} {balance} {strikes} {streak} {tier} {points}) ---
-    public string MsgSuccess { get; set; } = "😈 {user} {crime} and earned {amount} {points}! Balance: {balance}";
-    public string MsgFail { get; set; } = "🚔 {user} got caught {crime}! Paid {amount} {points} in fines. Balance: {balance}";
+    public string MsgSuccess { get; set; } = "😈 {user} {crime} and earned {amount} {points}! Balance: {balance}{event}";
+    public string MsgFail { get; set; } = "🚔 {user} got caught {crime}! Paid {amount} {points} in fines. Balance: {balance}{event}";
     public string MsgCritSuccess { get; set; } = "🔥 {user} {crime} — CRITICAL! {amount} {points}! Balance: {balance}";
     public string MsgCritFail { get; set; } = "🚨 {user} got caught {crime} — WORST CASE! {amount} {points} in fines. Balance: {balance}";
     public string MsgStreak { get; set; } = "🔥 {user} is on a hot streak — {streak} crimes in a row!";
@@ -278,6 +301,7 @@ public class OverlayStateDto
     public long ExpiresAtMs { get; set; }
     public string Card { get; set; } = "";
     public string Banner { get; set; } = "";
+    public string Event { get; set; } = "";
     public double Scale { get; set; } = 1.0;
     public double FontScale { get; set; } = 1.0;
     public bool Animations { get; set; } = true;
@@ -348,6 +372,7 @@ public class CPHInline
         public int CooldownMin;
         public string Card = "";
         public string Banner = "";
+        public string Event = "";
     }
 
     // ---------------------------------------------------------------------
@@ -483,20 +508,26 @@ public class CPHInline
             long amount = 0;
             bool crit = false;
             bool maxed = false;
-            int cooldownMinutes = _cfg.CooldownMinutes;
+            // Dynamic cooldown: recent arrests lengthen the wait, a hot streak
+            // shortens it. Both read the state from before this attempt.
+            int cooldownMinutes = DynamicCooldownMinutes(strikes, streak);
             long newBal = balance;
             // The rap-sheet bust resets the counter; the card still needs to show
             // the full rap sheet, so keep the pre-reset count for the overlay.
             long preResetStrikes = strikes;
+            // A random event may bend the payout or the fine. Rolled once per crime.
+            CrimeEvent evt = RollEvent(success ? "success" : "fail");
 
             if (success)
             {
                 amount = BetweenLong(tier.RewardMin, tier.RewardMax);
+                if (evt != null) amount = (long)Math.Floor(amount * evt.Multiplier);
                 if (RollChance(_cfg.CritSuccessChance))
                 {
                     crit = true;
                     amount = (long)Math.Floor(amount * _cfg.CritMultiplier);
                 }
+                if (amount < 1) amount = 1;
 
                 newBal = balance + amount;
                 if (!_cfg.FreeGame) SetUserPoints(platform, userId, newBal);
@@ -515,7 +546,8 @@ public class CPHInline
                     "user", userName, "crime", crime.SuccessText, "amount", FormatNumber(amount),
                     "balance", FormatNumber(newBal), "strikes", strikes.ToString(CultureInfo.InvariantCulture),
                     "streak", streak.ToString(CultureInfo.InvariantCulture), "tier", tier.Name,
-                    "points", _cfg.PointsVarName));
+                    "points", _cfg.PointsVarName,
+                    "event", evt != null ? " " + evt.Text : ""));
 
                 if (streak >= _cfg.StreakAnnounceThreshold && _cfg.StreakAnnounceThreshold > 0)
                 {
@@ -531,6 +563,7 @@ public class CPHInline
                 amount = BetweenLong(tier.FineMin, tier.FineMax);
                 double mult = 1.0 + _cfg.StrikeFineMultiplier * strikes;
                 amount = (long)Math.Floor(amount * mult);
+                if (evt != null) amount = (long)Math.Floor(amount * evt.Multiplier);
 
                 if (RollChance(_cfg.CritFailChance))
                 {
@@ -538,6 +571,9 @@ public class CPHInline
                     amount = (long)Math.Floor(amount * _cfg.CritMultiplier);
                 }
 
+                // The fine is paid from the balance: it can never be larger than
+                // what the player holds, so the reported fine is what was taken.
+                if (_cfg.ClampBalanceAtZero && amount > balance) amount = balance;
                 newBal = balance - amount;
                 if (newBal < 0 && _cfg.ClampBalanceAtZero) newBal = 0;
                 if (!_cfg.FreeGame) SetUserPoints(platform, userId, newBal);
@@ -564,7 +600,8 @@ public class CPHInline
                 SendPlatformMessage(platform, Fill(crit ? _cfg.MsgCritFail : _cfg.MsgFail,
                     "user", userName, "crime", crime.ActionText, "amount", FormatNumber(amount),
                     "balance", FormatNumber(newBal), "strikes", strikes.ToString(CultureInfo.InvariantCulture),
-                    "streak", "0", "tier", tier.Name, "points", _cfg.PointsVarName));
+                    "streak", "0", "tier", tier.Name, "points", _cfg.PointsVarName,
+                    "event", evt != null ? " " + evt.Text : ""));
 
                 if (maxed)
                 {
@@ -582,7 +619,7 @@ public class CPHInline
             RaiseEvent(platform, userName, success ? "success" : "fail", crit,
                 success ? crime.SuccessText : crime.ActionText, tier.Name, amount, newBal,
                 strikes, preResetStrikes, streak, cooldownMinutes,
-                _cfg.MaxStrikes, _cfg.StreakAnnounceThreshold);
+                _cfg.MaxStrikes, _cfg.StreakAnnounceThreshold, evt != null ? evt.Text : "");
 
             LogAction(success ? "SUCCESS" : "FAIL", userName, platform, crime.Name, amount, strikes, streak);
             return true;
@@ -628,6 +665,50 @@ public class CPHInline
         return pool[CPH.Between(0, pool.Count - 1)];
     }
 
+    /// <summary>
+    /// Rolls the event chance, then a weighted event among those matching the
+    /// outcome. Returns null when no event fires for this crime.
+    /// </summary>
+    private CrimeEvent RollEvent(string outcome)
+    {
+        if (!RollChance(_cfg.EventChance)) return null;
+
+        var pool = (_cfg.Events ?? new List<CrimeEvent>())
+            .Where(e => e != null && e.Weight > 0
+                && string.Equals(e.Outcome, outcome, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (pool.Count == 0) return null;
+
+        long total = 0;
+        foreach (var e in pool) total += e.Weight;
+        long pick = CPH.Between(0, (int)Math.Min(int.MaxValue, total) - 1);
+        long acc = 0;
+        foreach (var e in pool)
+        {
+            acc += e.Weight;
+            if (pick < acc) return e;
+        }
+        return pool[pool.Count - 1];
+    }
+
+    /// <summary>
+    /// Base cooldown, lengthened by each active strike and shortened by each
+    /// success past the streak threshold. Never below MinCooldownMinutes.
+    /// The rap-sheet doubling is applied separately, on the failure that trips it.
+    /// </summary>
+    private int DynamicCooldownMinutes(long strikes, long streak)
+    {
+        long minutes = _cfg.CooldownMinutes;
+        minutes += Math.Max(0, strikes) * _cfg.CaughtCooldownPenaltyMinutes;
+
+        long threshold = Math.Max(1, _cfg.StreakAnnounceThreshold);
+        if (streak >= threshold)
+            minutes -= (streak - threshold + 1) * _cfg.HotStreakCooldownCutMinutes;
+
+        if (minutes < _cfg.MinCooldownMinutes) minutes = _cfg.MinCooldownMinutes;
+        return (int)Math.Max(0, minutes);
+    }
+
     private bool RollChance(double chance)
     {
         if (chance <= 0) return false;
@@ -670,7 +751,7 @@ public class CPHInline
 
     private void RaiseEvent(string platform, string user, string result, bool crit,
         string crimeText, string tier, long amount, long balance, long strikes, long preResetStrikes,
-        long streak, int cooldownMinutes, int maxStrikes, int streakThreshold)
+        long streak, int cooldownMinutes, int maxStrikes, int streakThreshold, string eventText)
     {
         try
         {
@@ -693,7 +774,8 @@ public class CPHInline
                 StreakThreshold = streakThreshold,
                 CooldownMin = cooldownMinutes,
                 Card = BuildPoster(user, crimeText, tier, PosterWidth),
-                Banner = SelectBanner(result, crit)
+                Banner = SelectBanner(result, crit),
+                Event = eventText ?? ""
             };
             _pendingExpires = now.AddSeconds(Math.Max(1, _cfg.OverlayHoldSec));
             WriteOverlayState();
@@ -739,6 +821,7 @@ public class CPHInline
                 ExpiresAtMs = active ? new DateTimeOffset(_pendingExpires).ToUnixTimeMilliseconds() : 0,
                 Card = active ? _pending.Card : "",
                 Banner = active ? _pending.Banner : "",
+                Event = active ? _pending.Event : "",
                 Scale = _cfg.OverlayScale,
                 FontScale = _cfg.OverlayFontScale,
                 Animations = _cfg.OverlayAnimationsEnabled,
@@ -903,7 +986,7 @@ public class CPHInline
     //  Overlay + flavor assets
     // ---------------------------------------------------------------------
 
-    private const int OverlayAssetVersion = 4;
+    private const int OverlayAssetVersion = 5;
     private static string _overlayAssetCheckedPath = null;
 
     private void EnsureOverlayAsset()
@@ -1436,7 +1519,7 @@ public class CPHInline
     private static class OverlayAssets
     {
         public static readonly string HtmlTemplate = @"<!DOCTYPE html>
-<!-- crm-overlay-version: 4 -->
+<!-- crm-overlay-version: 5 -->
 <!--
   ============================================================================
   CRIME — OBS overlay  ·  DREAMGLASS theme (Frutiger Aero)
@@ -1483,7 +1566,7 @@ public class CPHInline
                  #wash { opacity: 0.35 !important; }
                  .orb  { opacity: 0.45 !important; }
 
-  Version marker crm-overlay-version: 4   (bump + OverlayAssetVersion on the C# side)
+  Version marker crm-overlay-version: 5   (bump + OverlayAssetVersion on the C# side)
   ============================================================================
 -->
 <!-- Crime — built on the architecture of aaskjer's Streamer.bot Battleship (https://github.com/aaskjer/Battleship-Game) -->
@@ -1670,12 +1753,12 @@ html, body {
   opacity: 0;
 }
 #card.on #sheen {
-  animation: sheenSweep 13s ease-in-out infinite;
+  animation: sheenSweep 6s ease-in-out infinite;
 }
 @keyframes sheenSweep {
-  0%, 22%   { transform: translateX(-170%) skewX(-12deg); opacity: 0; }
-  34%       { opacity: 1; }
-  62%, 100% { transform: translateX(360%) skewX(-12deg); opacity: 0; }
+  0%        { transform: translateX(-170%) skewX(-12deg); opacity: 0; }
+  12%       { opacity: 1; }
+  58%, 100% { transform: translateX(360%) skewX(-12deg); opacity: 0; }
 }
 
 #banner {
@@ -1705,6 +1788,11 @@ html, body {
 #card.success #result { color: var(--success); }
 #card.fail    #result { color: var(--danger); }
 
+#event {
+  font-size: 0.9em; color: var(--accent); margin: -2px 0 6px;
+  text-shadow: 0 1px 6px var(--read-glow);
+}
+#event:empty { display: none; }
 /* compact 2x2 grid; the poster owns the middle, the ticker owns the bottom */
 #meta {
   font-size: 0.86em; line-height: 1.34; color: var(--text);
@@ -1779,6 +1867,7 @@ body.pos-right  #ambient { left: auto; right: 40px; }
   var elBanner = document.getElementById('banner');
   var elPoster = document.getElementById('poster');
   var elResult = document.getElementById('result');
+  var elEvent = document.getElementById('event');
   var elMeta = document.getElementById('meta');
   var elTicker = document.getElementById('ticker');
   var elDebug = document.getElementById('debug');
@@ -1855,7 +1944,7 @@ body.pos-right  #ambient { left: auto; right: 40px; }
     root.setProperty('--orb-c', rgba(lighten(tint, 0.65), 0.24));
     root.setProperty('--orb-d', rgba(mix(accent, success, 0.60), 0.26));
     root.setProperty('--card-glow', rgba(accent, 0.12));
-    root.setProperty('--sheen', rgba(lighten(text, 0.35), 0.16));
+    root.setProperty('--sheen', rgba(lighten(text, 0.35), 0.24));
     root.setProperty('--specular', rgba(lighten(text, 0.45), 0.20));
 
     var scale = parseFloat(st.scale) || 1;
@@ -1914,6 +2003,8 @@ body.pos-right  #ambient { left: auto; right: 40px; }
       elResult.textContent = success
         ? (st.crit ? 'CRITICAL SCORE' : 'CLEAN GETAWAY')
         : (st.crit ? 'BUSTED — WORST CASE' : 'BUSTED');
+      // A random event, when one fired. textContent only: it is fixed copy.
+      elEvent.textContent = st.event || '';
 
       // Built with textContent/DOM only: usernames and crime strings are chat
       // input, and innerHTML here was an injection sink.
@@ -1955,8 +2046,9 @@ body.pos-right  #ambient { left: auto; right: 40px; }
     app.classList.remove('live');
     lastEventId = null;
     stopTicker();
-    // Clear the stale ticker so a re-shown card never inherits the last entry.
+    // Clear the stale ticker and event so a re-shown card never inherits them.
     elTicker.textContent = '';
+    elEvent.textContent = '';
   }
 
   function startTicker(list) {

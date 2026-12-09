@@ -61,9 +61,12 @@ since — `active` is cleared on the next `!crime` execution.
 
 | Symptom | Explanation |
 | --- | --- |
-| **"lay low" every time** | Cooldown is `CooldownMinutes` (default 15), doubled after a rap sheet. |
+| **"lay low" every time** | Cooldown is `CooldownMinutes` (default 15), plus `CaughtCooldownPenaltyMinutes` (default 5) for each active strike, minus `HotStreakCooldownCutMinutes` (default 2) per success past the streak threshold, never below `MinCooldownMinutes` (default 5). A rap sheet doubles the cooldown for that round. |
+| **Cooldown seems longer after a bust** | Expected. Each active strike adds `CaughtCooldownPenaltyMinutes`. Strikes decay after `StrikeDecayDays`. |
+| **Cooldown seems shorter on a streak** | Expected. A success past the streak threshold cuts `HotStreakCooldownCutMinutes`, down to `MinCooldownMinutes`. |
 | **Cooldown message says seconds** | Under 90 seconds left the message switches to seconds by design. |
-| **Fine seems too big** | Fines scale with strikes: `base × (1 + 0.25 × strikes)`. Three strikes is 1.75×. Critical failures are a further 1.5×. |
+| **Fine seems too big** | Fines scale with strikes: `base × (1 + 0.25 × strikes)`. Three strikes is 1.75×. Critical failures are a further 1.5×. The fine is never more than the balance. |
+| **A random event fired** | `EventChance` (default 0.20) decides whether a crime gets an event. Events live in `Events` and shift the payout or the fine. |
 | **Strikes will not go away** | Only time clears them (`StrikeDecayDays`, default 7) or hitting `MaxStrikes`, which resets the counter. Success does **not** clear strikes. |
 | **Addicted user has terrible odds** | `AddictedMultiplier` (default 0.5) halves the tier's success rate. A Heist at 25% becomes 12.5%. |
 | **Someone is not flagged addicted** | The flag is the legacy `addicted` user var (set elsewhere) **or** the `AddictedUsers` / `AddictedGroups` settings lists. All are OR'd together. |
@@ -76,7 +79,11 @@ Everything is in `CRM-Settings.json`, re-read on every `!crime` — no recompile
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `CooldownMinutes` | `15` | Per-user cooldown. Doubled after a rap sheet. |
+| `CooldownMinutes` | `15` | Base per-user cooldown. Doubled after a rap sheet. |
+| `CaughtCooldownPenaltyMinutes` | `5` | Extra minutes for each active strike. |
+| `HotStreakCooldownCutMinutes` | `2` | Minutes cut per success past the streak threshold. |
+| `MinCooldownMinutes` | `5` | Floor for the dynamic cooldown. |
+| `EventChance` | `0.20` | Chance a random event fires on a crime. |
 | `AddictedMultiplier` | `0.5` | Success-rate multiplier for addicted users. |
 | `MaxStrikes` | `3` | Failures before the rap-sheet penalty. `0` disables. |
 | `StrikeFineMultiplier` | `0.25` | Fine × (1 + this × strikes). |

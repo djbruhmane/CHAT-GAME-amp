@@ -33,11 +33,12 @@
 //                  dumped from Streamer.bot.Plugin.Interface.dll with
 //                  Mono.Cecil; see TEST_PLAN.md for the evidence)
 //    - YouTube /
-//      Kick:      no by-name lookup exists in v0.2.4. The fallback is
-//                 Streamer.bot's targetUserId arg when it populated one;
-//                 otherwise the "I can't see them" reply. A Twitch probe is
-//                 used so a cross-platform name reads as "different turf"
-//                 rather than a confusing "can't see them".
+//      Kick:      no by-name lookup exists (only the bot and broadcaster
+//                 accounts). A target resolves only from Streamer.bot's
+//                 targetUserId arg, which the command's "Add Target Info"
+//                 action fills in. A typed name that cannot be resolved gets
+//                 the "I can't see them" reply.
+//    - The channel's own bot and broadcaster are never valid victims.
 //
 //  CROSS-PLATFORM POLICY (locked): a robber may only target users on their own
 //  platform. No points ever move between a Twitch balance and a YouTube
@@ -56,6 +57,15 @@ using Newtonsoft.Json;
 // ---------------------------------------------------------------------------
 //  Settings model
 // ---------------------------------------------------------------------------
+
+public class RobTwist
+{
+    public string Name { get; set; } = "";
+    public string Outcome { get; set; } = "success";   // "success" | "fail"
+    public int Weight { get; set; } = 1;
+    public double Multiplier { get; set; } = 1.0;
+    public string Text { get; set; } = "";
+}
 
 public class Settings
 {
@@ -112,6 +122,19 @@ public class Settings
     public double BaseSuccessRate { get; set; } = 30;          // carried over from the old game
     public double AddictedBaseRate { get; set; } = 18;         // flat replacement, NOT a multiplier
 
+    // --- twists: a random side event that bends the take or the fine ---
+    // Multiplier scales the take (success) or the fine (fail) before the caps
+    // and the balance floor, so every point still moves through the transfer.
+    public double TwistChance { get; set; } = 0.25;
+    public List<RobTwist> Twists { get; set; } = new List<RobTwist>
+    {
+        new RobTwist { Name = "Inside man", Outcome = "success", Weight = 3, Multiplier = 1.25, Text = "🕵️ An inside man tipped you off. The take is bigger." },
+        new RobTwist { Name = "Guard dog", Outcome = "success", Weight = 3, Multiplier = 0.6, Text = "🐕 A guard dog got a bite in. The take is smaller." },
+        new RobTwist { Name = "Open vault", Outcome = "success", Weight = 1, Multiplier = 1.5, Text = "🔓 The vault was already open. Jackpot." },
+        new RobTwist { Name = "Bribed guard", Outcome = "fail", Weight = 2, Multiplier = 0.5, Text = "💵 You bribed the night guard. The fine is cut down." },
+        new RobTwist { Name = "Undercover cop", Outcome = "fail", Weight = 2, Multiplier = 1.5, Text = "🕶️ An undercover cop was in the crowd. The fine is up." }
+    };
+
     // --- depth ---
     public int VictimShieldMinutes { get; set; } = 60;
     public int PairCooldownMinutes { get; set; } = 120;
@@ -155,9 +178,10 @@ public class Settings
     // --- chat templates ---
     // Tokens: {robber} {target} {amount} {robberBal} {targetBal} {heat} {fine}
     //         {time} {points} {redhot} {crit} {revenge} {rate} {bustHeat} {addicted}
+    //         {twist}
     // The wording is the old game's; the values all live here now.
-    public string MsgSuccess { get; set; } = "💰 HEIST SUCCESS! {robber} lifted {amount} {points} from {target}'s vault. ({robberBal} | {targetBal}){heat}{redhot}";
-    public string MsgFail { get; set; } = "🚔 BUSTED! {robber} tripped the alarm at {target}'s place and paid a {fine} {points} fine. Balance: {robberBal}.{bustHeat}{addicted}";
+    public string MsgSuccess { get; set; } = "💰 HEIST SUCCESS! {robber} lifted {amount} {points} from {target}'s vault. ({robberBal} | {targetBal}){heat}{redhot}{twist}";
+    public string MsgFail { get; set; } = "🚔 BUSTED! {robber} tripped the alarm at {target}'s place and paid a {fine} {points} fine. Balance: {robberBal}.{bustHeat}{addicted}{twist}";
     public string MsgCritSuccess { get; set; } = "🔥 CRITICAL HEIST! {robber} cleaned out {target}'s vault — {amount} {points}! ({robberBal} | {targetBal}){heat}{redhot}";
     public string MsgCritFail { get; set; } = "🚨 WORST CASE! {robber} tripped every alarm at {target}'s place and paid {fine} {points}. Balance: {robberBal}.{addicted}";
     public string MsgRevenge { get; set; } = "🗡️ REVENGE! {robber} is settling the score with {target}.";
@@ -168,6 +192,7 @@ public class Settings
     public string MsgSelfRob { get; set; } = "@{robber}, you can't rob yourself. The streets don't work like that.";
     public string MsgDifferentTurf { get; set; } = "@{robber}, they're beyond your reach — different turf.";
     public string MsgUnresolved { get; set; } = "@{robber}, I can't see them — they may need to chat first, or you mistyped the name.";
+    public string MsgIneligible { get; set; } = "@{robber}, {target} is off limits. Find someone else.";
     public string MsgNoTarget { get; set; } = "@{robber}, who are you trying to rob? Usage: !rob @username";
     public string MsgMinRobber { get; set; } = "@{robber}, you need at least {amount} {points} to risk a heist!";
     public string MsgMinTarget { get; set; } = "@{robber}, {target} is too broke to rob. Find a richer mark.";
@@ -323,6 +348,7 @@ public class OverlayStateDto
     public long ExpiresAtMs { get; set; }
     public string Card { get; set; } = "";
     public string Banner { get; set; } = "";
+    public string Twist { get; set; } = "";
     public double Scale { get; set; } = 1.0;
     public double FontScale { get; set; } = 1.0;
     public bool Animations { get; set; } = true;
@@ -420,6 +446,7 @@ public class CPHInline
         public int CooldownMinutes;
         public string Card = "";
         public string Banner = "";
+        public string Twist = "";
     }
 
     // ---------------------------------------------------------------------
@@ -504,92 +531,76 @@ public class CPHInline
     //  Target resolution — pure CPH, no Tawmae
     // ---------------------------------------------------------------------
 
+    /// <summary>
+    /// Resolves the target to a platform-qualified identity. Streamer.bot's
+    /// command args are the only reliable source: a populated targetUserId is
+    /// the platform's own id, and targetUserName is display text. A typed name
+    /// is resolved only on Twitch (the one by-name lookup in v0.2.4). YouTube
+    /// and Kick have no by-name lookup, so a typed name there resolves only
+    /// when Streamer.bot supplied the id.
+    /// </summary>
     private ResolvedTarget ResolveTarget(string robberPlatform, string message)
     {
-        var result = new ResolvedTarget();
+        var result = new ResolvedTarget { Platform = robberPlatform };
 
-        // The old game read targetPlatform; targetUserType is a defensive alias.
-        // It is the one signal that can declare a cross-platform target outright.
-        string declaredPlatform = "";
-        CPH.TryGetArg(TargetPlatformArg, out declaredPlatform); declaredPlatform ??= "";
-        declaredPlatform = NormalizePlatform(declaredPlatform);
-        if (declaredPlatform.Length == 0)
+        // Declared platform (the old game's arg). A different one is a hard
+        // cross-platform attempt, decided before any lookup.
+        string declared = "";
+        CPH.TryGetArg(TargetPlatformArg, out declared); declared ??= "";
+        declared = NormalizePlatform(declared);
+        if (declared.Length == 0)
         {
-            CPH.TryGetArg(TargetUserTypeArg, out declaredPlatform); declaredPlatform ??= "";
-            declaredPlatform = NormalizePlatform(declaredPlatform);
+            CPH.TryGetArg(TargetUserTypeArg, out declared); declared ??= "";
+            declared = NormalizePlatform(declared);
         }
-        bool declaredIsOtherTurf = declaredPlatform.Length > 0
-            && !string.Equals(declaredPlatform, robberPlatform, StringComparison.OrdinalIgnoreCase);
-
-        // 1. An explicit target id wins. Streamer.bot populated it in this
-        //    command's platform context, so it is same-platform unless the
-        //    declared platform says otherwise.
-        string targetUserId;
-        CPH.TryGetArg(TargetUserIdArg, out targetUserId); targetUserId ??= "";
-        if (!string.IsNullOrWhiteSpace(targetUserId))
+        if (declared.Length > 0 && !string.Equals(declared, robberPlatform, StringComparison.OrdinalIgnoreCase))
         {
-            result.Resolved = true;
-            result.Platform = declaredPlatform.Length > 0 ? declaredPlatform : robberPlatform;
-            result.UserId = targetUserId.Trim();
-            CPH.TryGetArg(TargetUserNameArg, out result.UserName); result.UserName ??= "";
-            result.CrossPlatform = declaredIsOtherTurf;
+            result.CrossPlatform = true;
+            result.Platform = declared;
             return result;
         }
 
-        // 2. A name: Streamer.bot's target args, then input0, then the message.
-        string name = "";
-        CPH.TryGetArg(TargetUserNameArg, out name); name ??= "";
-        if (string.IsNullOrWhiteSpace(name))
-        {
-            CPH.TryGetArg(TargetUserArg, out name); name ??= "";
-        }
-        if (string.IsNullOrWhiteSpace(name))
-        {
-            CPH.TryGetArg(Input0Arg, out name); name ??= "";
-        }
-        if (string.IsNullOrWhiteSpace(name))
-            name = ExtractTargetName(message);
+        CPH.TryGetArg(TargetUserNameArg, out string targetDisplay); targetDisplay ??= "";
+        string name = targetDisplay.Trim().TrimStart('@').Trim();
 
-        if (string.IsNullOrWhiteSpace(name))
+        // 1. Streamer.bot populated a target id: same platform, trusted id.
+        CPH.TryGetArg(TargetUserIdArg, out string targetId); targetId ??= "";
+        if (!string.IsNullOrWhiteSpace(targetId))
         {
-            result.Resolved = false;
-            return result;   // caller sends MsgNoTarget
+            result.Resolved = true;
+            result.UserId = targetId.Trim();
+            result.UserName = name.Length > 0 ? name : result.UserId;
+            return result;
         }
 
-        name = name.Trim().TrimStart('@').Trim();
+        // 2. A typed name from the message (or the old game's arg names).
         if (name.Length == 0)
         {
-            result.Resolved = false;
-            return result;
+            CPH.TryGetArg(TargetUserArg, out name); name ??= "";
+            name = name.Trim().TrimStart('@').Trim();
         }
-
-        // 3. By-name lookup. v0.2.4 exposes exactly one: Twitch's.
-        var info = LookupByName(name);
-        if (info != null && !string.IsNullOrEmpty(info.UserId))
+        if (name.Length == 0)
         {
-            result.Resolved = true;
-            result.Platform = TwitchPlatform;
-            result.UserId = info.UserId;
-            result.UserName = string.IsNullOrEmpty(info.UserName) ? name : info.UserName;
-            result.CrossPlatform = !string.Equals(TwitchPlatform, robberPlatform, StringComparison.OrdinalIgnoreCase)
-                                    || declaredIsOtherTurf;
-            return result;
+            CPH.TryGetArg(Input0Arg, out name); name ??= "";
+            name = name.Trim().TrimStart('@').Trim();
         }
+        if (name.Length == 0) name = ExtractTargetName(message);
+        if (name.Length == 0) return result;            // no target given
 
-        // 4. No by-name lookup exists for this platform in v0.2.4. A declared
-        //    platform that differs is still a cross-platform attempt.
-        if (declaredIsOtherTurf)
-        {
-            result.Resolved = true;
-            result.CrossPlatform = true;
-            result.Platform = declaredPlatform;
-            result.UserName = name;
-            return result;
-        }
-
-        // 5. Unresolved.
-        result.Resolved = false;
         result.UserName = name;
+
+        // 3. By-name lookup. Only Twitch has one. Anywhere else a typed name
+        //    cannot be turned into an id, so it is unresolved.
+        if (!string.Equals(robberPlatform, TwitchPlatform, StringComparison.OrdinalIgnoreCase))
+            return result;
+
+        var info = LookupByName(name);
+        if (info != null && !string.IsNullOrWhiteSpace(info.UserId))
+        {
+            result.Resolved = true;
+            result.UserId = info.UserId.Trim();
+            result.UserName = string.IsNullOrWhiteSpace(info.UserName) ? name : info.UserName;
+        }
         return result;
     }
 
@@ -663,23 +674,16 @@ public class CPHInline
                 return false;
             }
 
-            long robberBal = GetPoints(platform, robberId);
-            long victimBal = GetPoints(platform, target.UserId);
-
-            if (robberBal < _cfg.MinRobberBalance)
+            // The channel's own bot and broadcaster are never valid victims.
+            if (IsStreamerAccount(platform, target.UserId))
             {
-                SendPlatformMessage(platform, Fill(_cfg.MsgMinRobber, "robber", robberName,
-                    "amount", FormatNumber(_cfg.MinRobberBalance),
-                    "robberBal", FormatNumber(robberBal), "points", _cfg.PointsVarName));
-                return false;
-            }
-
-            if (victimBal < _cfg.MinTargetBalance)
-            {
-                SendPlatformMessage(platform, Fill(_cfg.MsgMinTarget, "robber", robberName,
+                SendPlatformMessage(platform, Fill(_cfg.MsgIneligible, "robber", robberName,
                     "target", target.UserName));
                 return false;
             }
+
+            long robberBal = GetPoints(platform, robberId);
+            long victimBal = GetPoints(platform, target.UserId);
 
             // --- gate: jail first (a bust outranks a lay-low), then cooldown ---
             long jailTicks = GetUserVar<long>(platform, robberId, JailVar);
@@ -700,6 +704,21 @@ public class CPHInline
                     SendPlatformMessage(platform, CooldownMessage(robberName, minsLeft, false));
                     return false;
                 }
+            }
+
+            if (robberBal < _cfg.MinRobberBalance)
+            {
+                SendPlatformMessage(platform, Fill(_cfg.MsgMinRobber, "robber", robberName,
+                    "amount", FormatNumber(_cfg.MinRobberBalance),
+                    "robberBal", FormatNumber(robberBal), "points", _cfg.PointsVarName));
+                return false;
+            }
+
+            if (victimBal < _cfg.MinTargetBalance)
+            {
+                SendPlatformMessage(platform, Fill(_cfg.MsgMinTarget, "robber", robberName,
+                    "target", target.UserName));
+                return false;
             }
 
             // --- victim shield: consumes nothing, not even a roll ---
@@ -753,6 +772,10 @@ public class CPHInline
             int roll = CPH.Between(1, 100);
             bool success = roll <= rate;
 
+            // A random twist can bend the take or the fine. It is rolled once
+            // per attempt and only among the twists that match the outcome.
+            RobTwist twist = RollTwist(success ? "success" : "fail");
+
             long amount = 0;
             long fine = 0;
             bool crit = false;
@@ -768,6 +791,8 @@ public class CPHInline
 
                 // RED HOT: +50% take, still under the normal cap.
                 if (redHot) amount = (long)Math.Floor(amount * _cfg.RedHotStealMultiplier);
+
+                if (twist != null) amount = (long)Math.Floor(amount * twist.Multiplier);
 
                 crit = RollChance(_cfg.CritSuccessChance);
                 if (crit) amount = (long)Math.Floor(amount * _cfg.CritStealMultiplier);
@@ -823,7 +848,8 @@ public class CPHInline
                     "rate", ((int)Math.Round(rate)).ToString(CultureInfo.InvariantCulture),
                     "fine", "0", "points", _cfg.PointsVarName,
                     "crit", crit ? "CRIT" : "", "revenge", revenge ? "REVENGE" : "",
-                    "bustHeat", "", "addicted", ""));
+                    "bustHeat", "", "addicted", "",
+                    "twist", twist != null ? " " + twist.Text : ""));
 
                 if (revenge)
                 {
@@ -837,11 +863,16 @@ public class CPHInline
                 fine = (long)Math.Floor(robberBal * (_cfg.FinePercent / 100.0));
                 if (isAddicted) fine = (long)Math.Floor(fine * _cfg.AddictedFineMultiplier);
 
+                if (twist != null) fine = (long)Math.Floor(fine * twist.Multiplier);
+
                 crit = RollChance(_cfg.CritFailChance);
                 if (crit) fine = (long)Math.Floor(fine * _cfg.CritFineMultiplier);
 
                 if (fine > _cfg.FineMax) fine = _cfg.FineMax;
                 if (fine < _cfg.FineMin) fine = _cfg.FineMin;
+                // The fine is paid out of the robber's balance, so it can never
+                // exceed what they actually hold, even when FineMin is larger.
+                if (fine > robberBal) fine = robberBal;
 
                 newRobberBal = robberBal - fine;
                 if (newRobberBal < 0 && _cfg.ClampBalanceAtZero) newRobberBal = 0;
@@ -867,7 +898,9 @@ public class CPHInline
                 string bustHeatTag = heatBeforeBust > 0
                     ? " Your heat (" + heatBeforeBust + ") got you pinched."
                     : "";
-                string addictedTag = isAddicted ? " (addict fine +25%)" : "";
+                string addictedTag = isAddicted
+                    ? " (addict fine +" + Math.Round((_cfg.AddictedFineMultiplier - 1) * 100).ToString(CultureInfo.InvariantCulture) + "%)"
+                    : "";
 
                 SendPlatformMessage(platform, Fill(crit ? _cfg.MsgCritFail : _cfg.MsgFail,
                     "robber", robberName, "target", target.UserName, "fine", FormatNumber(fine),
@@ -876,7 +909,8 @@ public class CPHInline
                     "heat", "0", "points", _cfg.PointsVarName,
                     "bustHeat", bustHeatTag, "addicted", addictedTag,
                     "redhot", "", "rate", "", "crit", crit ? "CRIT" : "",
-                    "revenge", revenge ? "REVENGE" : ""));
+                    "revenge", revenge ? "REVENGE" : "",
+                    "twist", twist != null ? " " + twist.Text : ""));
             }
 
             // --- stamps: exactly one of jail / lay-low is live at a time ---
@@ -899,7 +933,8 @@ public class CPHInline
             WriteLeaderboard(platform, target.UserName, target.UserId);
 
             RaiseEvent(platform, robberName, target.UserName, success ? "success" : "fail", crit,
-                revenge, redHot, amount, fine, newRobberBal, newVictimBal, heat, cooldownMinutes);
+                revenge, redHot, amount, fine, newRobberBal, newVictimBal, heat, cooldownMinutes,
+                twist != null ? twist.Text : "");
 
             LogAction(success ? "SUCCESS" : "FAIL", robberName, platform, target.UserName, amount, heat, fine);
             return true;
@@ -920,6 +955,32 @@ public class CPHInline
         if (chance <= 0) return false;
         if (chance >= 1) return true;
         return CPH.Between(1, 100) <= (int)Math.Round(chance * 100);
+    }
+
+    /// <summary>
+    /// Rolls the twist chance, then picks a weighted twist among those whose
+    /// outcome matches. Returns null when no twist fires this attempt.
+    /// </summary>
+    private RobTwist RollTwist(string outcome)
+    {
+        if (!RollChance(_cfg.TwistChance)) return null;
+
+        var pool = (_cfg.Twists ?? new List<RobTwist>())
+            .Where(t => t != null && t.Weight > 0
+                && string.Equals(t.Outcome, outcome, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (pool.Count == 0) return null;
+
+        long total = 0;
+        foreach (var t in pool) total += t.Weight;
+        long pick = CPH.Between(0, (int)Math.Min(int.MaxValue, total) - 1);
+        long acc = 0;
+        foreach (var t in pool)
+        {
+            acc += t.Weight;
+            if (pick < acc) return t;
+        }
+        return pool[pool.Count - 1];
     }
 
     private long BetweenLong(long min, long max)
@@ -999,7 +1060,7 @@ public class CPHInline
 
     private void RaiseEvent(string platform, string robber, string victim, string result, bool crit,
         bool revenge, bool redHot, long amount, long fine, long robberBal, long victimBal,
-        long heat, int cooldownMinutes)
+        long heat, int cooldownMinutes, string twistText)
     {
         try
         {
@@ -1024,7 +1085,8 @@ public class CPHInline
                 JailMinutes = success ? 0 : cooldownMinutes,
                 CooldownMinutes = success ? cooldownMinutes : 0,
                 Card = BuildVaultPoster(robber, victim, success, amount, fine, heat, _cfg.MaxHeat),
-                Banner = SelectBanner(result, crit, revenge)
+                Banner = SelectBanner(result, crit, revenge),
+                Twist = twistText ?? ""
             };
             _pendingExpires = now.AddSeconds(Math.Max(1, _cfg.OverlayHoldSec));
             WriteOverlayState();
@@ -1076,6 +1138,7 @@ public class CPHInline
                 ExpiresAtMs = active ? new DateTimeOffset(_pendingExpires).ToUnixTimeMilliseconds() : 0,
                 Card = active ? _pending.Card : "",
                 Banner = active ? _pending.Banner : "",
+                Twist = active ? _pending.Twist : "",
                 Scale = _cfg.OverlayScale,
                 FontScale = _cfg.OverlayFontScale,
                 Animations = _cfg.OverlayAnimationsEnabled,
@@ -1245,7 +1308,7 @@ public class CPHInline
     //  Overlay + flavor assets
     // ---------------------------------------------------------------------
 
-    private const int OverlayAssetVersion = 2;
+    private const int OverlayAssetVersion = 3;
     private static string _overlayAssetCheckedPath = null;
 
     private void EnsureOverlayAsset()
@@ -1623,7 +1686,9 @@ public class CPHInline
     /// Streamer.bot.Plugin.Interface.dll with Mono.Cecil:
     ///   IInlineInvokeProxy :: TwitchUserInfo TwitchGetUserInfoByLogin(string userLogin)
     ///   TwitchUserInfo : BaseUserInfo { UserName, UserLogin, UserId, ... }
-    /// YouTube, Kick and Trovo expose no by-name lookup at all.
+    /// YouTube and Kick have no by-name lookup. They expose only their bot and
+    /// broadcaster accounts (YouTubeGetBot, YouTubeGetBroadcaster, KickGetBot,
+    /// KickGetBroadcaster), so a typed YouTube or Kick name cannot be resolved.
     /// </summary>
     private Streamer.bot.Plugin.Interface.Model.TwitchUserInfo LookupByName(string name)
     {
@@ -1635,6 +1700,33 @@ public class CPHInline
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// True when the id is the channel's own Twitch bot or broadcaster. Those
+    /// accounts are never valid victims. Only Twitch is checked: the YouTube
+    /// and Kick bot/broadcaster types are not verified against the installed
+    /// API, and an unverified member access would stop the action compiling.
+    /// A failed lookup is treated as "not one of them".
+    /// </summary>
+    private bool IsStreamerAccount(string platform, string uid)
+    {
+        if (string.IsNullOrEmpty(uid)) return false;
+        if (!string.Equals(platform, TwitchPlatform, StringComparison.OrdinalIgnoreCase)) return false;
+        try
+        {
+            return SameId(CPH.TwitchGetBot()?.UserId, uid)
+                || SameId(CPH.TwitchGetBroadcaster()?.UserId, uid);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static bool SameId(string a, string b)
+    {
+        return !string.IsNullOrEmpty(a) && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
     }
 
     private static Streamer.bot.Plugin.Interface.Enums.Platform ToPlatformEnum(string platform)
@@ -1799,7 +1891,7 @@ public class CPHInline
     private static class OverlayAssets
     {
         public static readonly string HtmlTemplate = @"<!DOCTYPE html>
-<!-- rob-overlay-version: 2 -->
+<!-- rob-overlay-version: 3 -->
 <!--
   ============================================================================
   ROB — OBS overlay  ·  DREAMGLASS theme (Frutiger Aero)
@@ -1843,7 +1935,7 @@ public class CPHInline
                  #wash { opacity: 0.35 !important; }
                  .orb  { opacity: 0.45 !important; }
 
-  Version marker rob-overlay-version: 2   (bump + OverlayAssetVersion on the C# side)
+  Version marker rob-overlay-version: 3   (bump + OverlayAssetVersion on the C# side)
   ============================================================================
 -->
 <!-- Rob — built on the architecture of aaskjer's Streamer.bot Battleship (https://github.com/aaskjer/Battleship-Game) -->
@@ -1892,7 +1984,7 @@ public class CPHInline
   --orb-b: rgba(168, 224, 238, 0.26);
   --orb-c: rgba(214, 242, 248, 0.20);
   --orb-d: rgba(204, 205, 37, 0.22);
-  --sheen: rgba(233, 238, 243, 0.16);
+  --sheen: rgba(233, 238, 243, 0.24);
   --specular: rgba(233, 238, 243, 0.20);
   --card-glow: rgba(152, 214, 227, 0.12);
   --stage-bg: transparent;
@@ -2023,12 +2115,12 @@ html, body {
   opacity: 0;
 }
 #card.on #sheen {
-  animation: sheenSweep 13s ease-in-out infinite;
+  animation: sheenSweep 6s ease-in-out infinite;
 }
 @keyframes sheenSweep {
-  0%, 22%   { transform: translateX(-170%) skewX(-12deg); opacity: 0; }
-  34%       { opacity: 1; }
-  62%, 100% { transform: translateX(360%) skewX(-12deg); opacity: 0; }
+  0%        { transform: translateX(-170%) skewX(-12deg); opacity: 0; }
+  12%       { opacity: 1; }
+  58%, 100% { transform: translateX(360%) skewX(-12deg); opacity: 0; }
 }
 
 #banner {
@@ -2059,6 +2151,11 @@ html, body {
 #card.fail    #result { color: var(--danger); }
 
 /* --- RED HOT / REVENGE badges --- */
+#twist {
+  font-size: 0.9em; color: var(--accent); margin: -2px 0 6px;
+  text-shadow: 0 1px 6px var(--read-glow);
+}
+#twist:empty { display: none; }
 #badges { margin-bottom: 8px; }
 .badge {
   display: inline-block; margin: 0 6px 4px 0; padding: 2px 8px;
@@ -2118,6 +2215,7 @@ body.pos-right  #ambient { left: auto; right: 40px; }
     <div id='banner'></div>
     <pre id='poster'></pre>
     <div id='result'></div>
+    <div id='twist'></div>
     <div id='badges'></div>
     <div id='meta'></div>
     <div id='ticker'></div>
@@ -2141,6 +2239,7 @@ body.pos-right  #ambient { left: auto; right: 40px; }
   var elBanner = document.getElementById('banner');
   var elPoster = document.getElementById('poster');
   var elResult = document.getElementById('result');
+  var elTwist = document.getElementById('twist');
   var elBadges = document.getElementById('badges');
   var elMeta = document.getElementById('meta');
   var elTicker = document.getElementById('ticker');
@@ -2211,7 +2310,7 @@ body.pos-right  #ambient { left: auto; right: 40px; }
     root.setProperty('--orb-c', rgba(lighten(tint, 0.65), 0.24));
     root.setProperty('--orb-d', rgba(mix(accent, success, 0.60), 0.26));
     root.setProperty('--card-glow', rgba(accent, 0.12));
-    root.setProperty('--sheen', rgba(lighten(text, 0.35), 0.16));
+    root.setProperty('--sheen', rgba(lighten(text, 0.35), 0.24));
     root.setProperty('--specular', rgba(lighten(text, 0.45), 0.20));
 
     var scale = parseFloat(st.scale) || 1;
@@ -2278,6 +2377,8 @@ body.pos-right  #ambient { left: auto; right: 40px; }
       elResult.textContent = success
         ? (st.crit ? 'CRITICAL SCORE' : 'CLEAN GETAWAY')
         : (st.crit ? 'BUSTED — WORST CASE' : 'BUSTED');
+      // A random twist, when one fired. textContent only: it is fixed copy.
+      elTwist.textContent = st.twist || '';
 
       // Badges are built with DOM only: every string here is either a fixed
       // literal or a number from the state file.
@@ -2328,8 +2429,9 @@ body.pos-right  #ambient { left: auto; right: 40px; }
     app.classList.remove('live');
     lastEventId = null;
     stopTicker();
-    // Clear the stale ticker so a re-shown card never inherits the last entry.
+    // Clear the stale ticker and twist so a re-shown card never inherits them.
     elTicker.textContent = '';
+    elTwist.textContent = '';
   }
 
   function startTicker(list) {

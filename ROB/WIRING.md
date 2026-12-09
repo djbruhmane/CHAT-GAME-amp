@@ -35,33 +35,31 @@ evidence, including the dump command, is in `TEST_PLAN.md` §A):
 
 `ResolveTarget()` tries, in order:
 
-1. **`targetUserId`** — if Streamer.bot populated it, the target is that id on the robber's
-   platform (or on `targetPlatform`, if that arg is present and different).
-2. **`targetUserName` / `targetUser`** — a name to resolve.
-3. **`input0`** — the old game's fallback argument.
-4. **The chat message** — the first token after the command, with any leading `@` stripped.
+1. **A declared other platform** (`targetPlatform` / `targetUserType`) → cross-platform, refused before any lookup.
+2. **`targetUserId`** — if Streamer.bot populated it, that is the target's id on the robber's platform.
+3. **`targetUserName` / `targetUser` / `input0`, then the chat message** — a typed name.
+4. **A typed name is resolved only on Twitch**, with `TwitchGetUserInfoByLogin`. On YouTube or Kick
+   a typed name is unresolved (see below). A Twitch robber is never shown a YouTube account, because
+   Twitch lookups only return Twitch users.
 
-A name is then resolved with `TwitchGetUserInfoByLogin`. That is the only name→id path in the
-entire API.
+The channel's own Twitch bot and broadcaster are never valid victims.
 
 ### The consequence (the limitation you must know)
 
 - **On Twitch**, `!rob @somebody` resolves anybody Twitch knows — including people who have never
   chatted. This is the normal path.
 - **On YouTube and Kick**, there is no name→id lookup. A typed name can only resolve if
-  Streamer.bot populated `targetUserId` (or `targetUserName` is paired with a `targetUserId`).
-  Otherwise the reply is:
+  Streamer.bot populated `targetUserId` (the **Add Target Info** action). Otherwise the reply is:
 
-  > `@{robber}, I can't see them — they may need to chat first, or you mistyped the name.*
+  > `@{robber}, I can't see them — they may need to chat first, or you mistyped the name.`
 
-  That message is **expected behaviour**, not a bug. The honest fix is for the target to chat
-  once so Streamer.bot has them, or to wire an "Add Target Info" action into the command so
-  `targetUserId` is populated.
+  That message is **expected behaviour**, not a bug. Wire an "Add Target Info" action into the
+  command so `targetUserId` is populated.
 
 ### Cross-platform policy (locked)
 
-A robber may only target users on their own platform. The check is `target.platform !=
-robber.platform`, and the reply is:
+A robber may only target users on their own platform. A declared other platform is refused outright,
+and a Twitch lookup never produces a YouTube target. The reply is:
 
 > `@{robber}, they're beyond your reach — different turf.`
 
@@ -69,11 +67,9 @@ robber.platform`, and the reply is:
 no fractional cross-platform loot — a Twitch balance and a YouTube balance are two separate
 ledgers and never touch.
 
-Two signals can declare "different turf":
+Declared "different turf" is the signal that reaches this reply:
 
 - `targetPlatform` (the old game's arg) naming a platform other than the robber's.
-- A name that resolves on Twitch while the robber is on YouTube/Kick — the Twitch lookup is
-  probed so the failure reads as "different turf" rather than a confusing "can't see them".
 
 ---
 
